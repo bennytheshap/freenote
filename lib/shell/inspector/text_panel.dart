@@ -11,10 +11,10 @@ import '../../canvas/text_style.dart';
 import '../../document/document_session.dart';
 import '../../document/object_commands.dart';
 import '../../document/selection.dart';
+import '../../themes/font_catalog.dart';
 import 'fields.dart';
 
-/// Font families bundled with Freenote.
-const List<String> kBundledFonts = ['Inter'];
+export '../../themes/font_catalog.dart' show kBundledFonts;
 
 final _kDefaultTextColor = core.Color(0, 0, 0, 1);
 
