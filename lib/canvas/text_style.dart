@@ -10,7 +10,7 @@ import 'fill_paint.dart';
 const kTextInset = 8.0;
 
 /// The font size of a run that does not say.
-const kDefaultFontSize = 36.0;
+const kDefaultTextSize = 36.0;
 
 /// Indent per list level.
 const kListIndent = 40.0;
@@ -22,10 +22,10 @@ const kMarkerWidth = 28.0;
 /// natural line height).
 const kLineHeight = 1.2;
 
-/// Inter at [kDefaultFontSize], black, no line-height override.
+/// Inter at [kDefaultTextSize], black, no line-height override.
 TextStyle baseTextStyle() => const TextStyle(
   fontFamily: FreenoteTheme.fontFamily,
-  fontSize: kDefaultFontSize,
+  fontSize: kDefaultTextSize,
   color: Color(0xFF000000),
 );
 
@@ -117,7 +117,7 @@ TextStyle _paragraphBase(core.Paragraph p, TextStyle base) =>
     base.copyWith(height: kLineHeight * p.properties.lineSpacing);
 
 StrutStyle _strut(core.Paragraph p, TextStyle base) {
-  var size = base.fontSize ?? kDefaultFontSize;
+  var size = base.fontSize ?? kDefaultTextSize;
   for (final r in p.runs) {
     size = math.max(size, r.properties.fontSize ?? 0);
   }

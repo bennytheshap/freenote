@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/canvas/media_images.dart';
 import 'package:freenote/canvas/object_views/image_view.dart';
 import 'package:freenote/canvas/object_views/shape_view.dart';
-import 'package:freenote/canvas/text_style.dart' hide kDefaultFontSize;
+import 'package:freenote/canvas/text_style.dart';
 import 'package:freenote/shell/canvas/slide_view.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 

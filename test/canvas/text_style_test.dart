@@ -1,4 +1,4 @@
-import 'package:flutter/painting.dart' hide kDefaultFontSize;
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/canvas/text_style.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -86,7 +86,7 @@ void main() {
     expect(kids[0].style!.fontSize, 20);
     expect(kids[1].style!.decoration, TextDecoration.underline);
     expect(span.style!.fontFamily, 'Inter');
-    expect(span.style!.fontSize, kDefaultFontSize);
+    expect(span.style!.fontSize, kDefaultTextSize);
   });
 
   test('alignOf maps all alignments', () {
