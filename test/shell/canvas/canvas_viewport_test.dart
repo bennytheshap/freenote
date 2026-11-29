@@ -10,6 +10,8 @@ import 'package:freenote/shell/canvas/canvas_viewport.dart';
 import 'package:freenote/shell/canvas/slide_view.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 
+import '../../support/presentations.dart';
+
 Future<AppState> pumpViewport(
   WidgetTester t, {
   DocumentSession? session,
@@ -135,5 +137,13 @@ void main() {
     }
     expect(notifications, 0);
     expect(t.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('viewport shows the focused slide objects', (t) async {
+    await pumpViewport(t, session: sessionWith(samplePresentation()));
+    expect(find.byType(RichText), findsNWidgets(2));
+    final view = t.widget<SlideView>(find.byType(SlideView));
+    expect(view.media, isNotNull);
+    expect(view.media!('missing'), isNull);
   });
 }

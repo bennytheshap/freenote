@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:freenote_core/freenote_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../canvas/media_images.dart';
 import '../document/document_io.dart';
 import '../document/document_session.dart';
 import '../document/recent_files.dart';
@@ -97,6 +98,9 @@ final class AppState extends ChangeNotifier {
   CanvasZoom _zoom = const ZoomFit();
   double _fitScale = 1.0;
   final NotesController notes = NotesController();
+
+  /// The decoded-image cache shared by the canvas and the thumbnails.
+  final MediaImages images = MediaImages();
 
   DocumentSession? get session => _session;
   PanelState get panels => _panels;

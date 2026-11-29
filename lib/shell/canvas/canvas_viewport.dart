@@ -71,7 +71,13 @@ class CanvasViewport extends StatelessWidget {
             decoration: const BoxDecoration(
               boxShadow: [BoxShadow(color: Color(0x33000000), spreadRadius: 1)],
             ),
-            child: SlideView(slide: slide, slideSize: size, scale: scale),
+            child: SlideView(
+              slide: slide,
+              slideSize: size,
+              scale: scale,
+              media: (id) => session!.media[id],
+              images: app.images,
+            ),
           );
           if (zoom is ZoomFit) return Center(child: view);
           return SingleChildScrollView(

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 
 import '../../app/theme.dart';
+import '../../canvas/media_images.dart';
 import '../canvas/slide_view.dart';
 
 /// Layout constants shared by [SlideThumbnail] and the navigator's scroll
@@ -38,6 +39,8 @@ class SlideThumbnail extends StatelessWidget {
     required this.width,
     required this.selected,
     required this.focused,
+    this.media,
+    this.images,
   });
 
   final core.Slide slide;
@@ -48,6 +51,10 @@ class SlideThumbnail extends StatelessWidget {
   final double width;
   final bool selected;
   final bool focused;
+
+  /// Where image bytes come from; without it images are grey boxes.
+  final MediaLookup? media;
+  final MediaImages? images;
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +84,15 @@ class SlideThumbnail extends StatelessWidget {
           border: Border.all(color: ringColor, width: ThumbnailMetrics.ring),
         ),
         child: RepaintBoundary(
-          child: SlideView(slide: slide, slideSize: slideSize, scale: scale),
+          child: IgnorePointer(
+            child: SlideView(
+              slide: slide,
+              slideSize: slideSize,
+              scale: scale,
+              media: media,
+              images: images,
+            ),
+          ),
         ),
       );
     }

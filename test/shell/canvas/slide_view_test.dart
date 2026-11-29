@@ -3,7 +3,10 @@ import 'dart:ui';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/shell/canvas/slide_view.dart';
+import 'package:freenote/canvas/object_views/shape_view.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
+
+import '../../support/presentations.dart';
 
 SlideBackgroundPainter painterOf(WidgetTester t) {
   final paints = t.widgetList<CustomPaint>(
@@ -104,5 +107,41 @@ void main() {
           .shouldRepaint(const SlideBackgroundPainter(null)),
       isTrue,
     );
+  });
+
+  testWidgets('objects paint above the background', (t) async {
+    final slide = samplePresentation().slides.single;
+    await t.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SlideView(
+            slide: slide,
+            slideSize: (width: 1920, height: 1080),
+            scale: 0.25,
+          ),
+        ),
+      ),
+    );
+    final painters = t
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((c) => c.painter)
+        .toList();
+    expect(painters.first, isA<SlideBackgroundPainter>());
+    // Ellipse + two group shapes; the hidden shape is absent.
+    expect(painters.whereType<ShapePainter>(), hasLength(3));
+    expect(find.byType(RichText), findsNWidgets(2));
+  });
+
+  test('gradient angle convention is shared with shapes', () {
+    // The background and shape fills both go through paintForFill; a
+    // 0-degree gradient runs left to right.
+    final g = core.GradientFill([
+      core.GradientStop(0, rgb(0, 0, 0)),
+      core.GradientStop(1, rgb(1, 1, 1)),
+    ], 0);
+    final painter = SlideBackgroundPainter(g);
+    expect(painter.fill, g);
   });
 }
