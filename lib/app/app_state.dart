@@ -2,12 +2,17 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Axis;
 import 'package:freenote_core/freenote_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../canvas/media_images.dart';
+import '../canvas/text_edit/text_edit_handle.dart';
 import '../document/document_io.dart';
 import '../document/document_session.dart';
+import '../document/image_import.dart';
+import '../document/object_clipboard.dart';
+import '../document/object_commands.dart';
 import '../document/recent_files.dart';
 import '../shell/alerts.dart';
 import 'editor_flush.dart';
@@ -104,6 +109,33 @@ final class AppState extends ChangeNotifier {
 
   /// The decoded-image cache shared by the canvas and the thumbnails.
   final MediaImages images = MediaImages();
+
+  /// The object clipboard. One per app; it outlives session swaps, so
+  /// objects copied in one document paste into the next.
+  final ObjectClipboard clipboard = ObjectClipboard();
+
+  TextEditHandle? _textEdit;
+
+  /// The active canvas text editor, or null. While set, Bold/Italic/
+  /// Underline act on its selection. Set by the canvas text editor.
+  TextEditHandle? get textEdit => _textEdit;
+  set textEdit(TextEditHandle? h) {
+    if (identical(h, _textEdit)) return;
+    _textEdit = h;
+    notifyListeners();
+  }
+
+  bool _canvasFocused = false;
+
+  /// Whether the slide canvas holds keyboard focus. Select All, Copy, Cut
+  /// and Paste then act on objects even without an object selection. Set
+  /// by the canvas.
+  bool get canvasFocused => _canvasFocused;
+  set canvasFocused(bool v) {
+    if (v == _canvasFocused) return;
+    _canvasFocused = v;
+    notifyListeners();
+  }
 
   DocumentSession? get session => _session;
   PanelState get panels => _panels;
@@ -487,6 +519,73 @@ final class AppState extends ChangeNotifier {
       return false;
     } finally {
       _setSwapping(false);
+    }
+  }
+
+  // Object insertion and arrangement. Menu items call these directly (as
+  // Open Recent calls [openRecent]), so each guards itself like
+  // [FreenoteCommands.isEnabled] would.
+
+  /// Whether objects can be inserted now: a slide is focused, no alert or
+  /// sheet is up and no flow is running.
+  bool get canInsertObjects =>
+      !modalOpen && !busy && _session?.focusedSlide != null;
+
+  bool get canAlign => !modalOpen && (_session?.canAlign ?? false);
+
+  bool get canDistribute => !modalOpen && (_session?.canDistribute ?? false);
+
+  /// Inserts a [preset] shape (a key of `kShapeDefaults`) on the focused
+  /// slide. An unknown preset or a guard does nothing.
+  void insertShape(String preset) {
+    if (!canInsertObjects) return;
+    try {
+      _session!.insertShape(preset);
+    } on ArgumentError {
+      // Unknown preset: nothing to insert.
+    }
+  }
+
+  void align(ObjectAlign a) {
+    if (canAlign) _session!.alignSelected(a);
+  }
+
+  void distribute(Axis axis) {
+    if (canDistribute) _session!.distributeSelected(axis);
+  }
+
+  bool _pickingImage = false;
+
+  /// Image…: picks an image file and inserts it on the focused slide.
+  ///
+  /// Editors are flushed first. Cancel does nothing. A file that is not a
+  /// usable image is reported with `alerts.message` and leaves the document
+  /// untouched: the bytes are added as media only once the image checks
+  /// out and the session that asked is still current with a slide focused.
+  /// A second call while one is picking is ignored.
+  Future<void> insertImageFromPicker() async {
+    if (_pickingImage || !canInsertObjects) return;
+    final s = _session!;
+    _pickingImage = true;
+    try {
+      editors.flushAll();
+      final picked = await services.dialogs.pickImage();
+      if (picked == null) return;
+      final ImageInfo info;
+      try {
+        info = await inspectImage(picked.bytes);
+      } on ImageImportException catch (e) {
+        await services.alerts.message(
+          "Can't insert image",
+          '“${picked.name}” can\'t be inserted. ${e.reason}',
+        );
+        return;
+      }
+      if (!identical(_session, s) || !canInsertObjects) return;
+      final mediaId = s.addMedia(picked.name, picked.bytes);
+      s.insertImage(mediaId, info);
+    } finally {
+      _pickingImage = false;
     }
   }
 

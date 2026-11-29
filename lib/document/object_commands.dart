@@ -237,8 +237,9 @@ extension ObjectCommands on DocumentSession {
 
   /// Deletes the selected objects that are not effectively locked. A group
   /// left empty is deleted too; other enclosing groups are refitted. The
-  /// selection becomes the slide.
-  void deleteObjects() {
+  /// selection becomes the slide. The undo step is labelled [label], or
+  /// "Delete" or "Delete Objects" by count.
+  void deleteObjects({String? label}) {
     final slide = _selectionSlide;
     if (slide == null) return;
     final targets = _topLevel(_selected.where((l) => !_locked(l)).toList());
@@ -257,7 +258,7 @@ extension ObjectCommands on DocumentSession {
     }
     finals.removeWhere((id, _) => removed.contains(id));
     final writes = _geometryWrites(finals);
-    edit(targets.length > 1 ? 'Delete Objects' : 'Delete', (tx) {
+    edit(label ?? (targets.length > 1 ? 'Delete Objects' : 'Delete'), (tx) {
       for (final id in removed) {
         tx.delete(id);
       }
@@ -288,7 +289,8 @@ extension ObjectCommands on DocumentSession {
     // Highest index first, so the indexes of lower originals stay valid.
     final plan = [...chosen]..sort((a, b) => b.index.compareTo(a.index));
     final shifted = {
-      for (final l in chosen) l.object.id: _translated(l.object, d.dx, d.dy),
+      for (final l in chosen)
+        l.object.id: translatedObject(l.object, d.dx, d.dy),
     };
     // Enclosing groups grow to include the copies.
     final added = <core.ObjectId, List<core.Geometry>>{};
@@ -775,7 +777,8 @@ core.Geometry _shift(core.Geometry g, double dx, double dy) => core.Geometry(
 );
 
 /// [o] moved by (dx, dy), descendants included; unknown objects unchanged.
-core.SlideObject _translated(core.SlideObject o, double dx, double dy) {
+/// Every other field (lock, visibility, unknown keys) is kept.
+core.SlideObject translatedObject(core.SlideObject o, double dx, double dy) {
   final c = o.object;
   if (c is core.UnknownObject) return o;
   final g = _shift(c.geometry, dx, dy);
@@ -818,7 +821,9 @@ core.SlideObject _translated(core.SlideObject o, double dx, double dy) {
       geometry: g,
       opacity: c.opacity,
       locked: c.locked,
-      children: [for (final child in c.children) _translated(child, dx, dy)],
+      children: [
+        for (final child in c.children) translatedObject(child, dx, dy),
+      ],
       unknown: c.unknown,
     ),
     core.UnknownObject() => c,
