@@ -1,0 +1,202 @@
+# The `.mynote` file format, version 1.0
+
+This document specifies the `.mynote` package written and read by
+`mynote_core`. The key words MUST, MUST NOT and SHOULD are used as in
+RFC 2119. Format 1.0 is not frozen yet; see [Known limitations](#known-limitations).
+
+## 1. ZIP layout
+
+A `.mynote` file is a ZIP archive with these entries:
+
+| Entry | Contents | Compression |
+| --- | --- | --- |
+| `manifest.json` | The manifest (section 2). Required. | deflate |
+| `main.json` | The presentation snapshot (section 3). Required. | deflate |
+| `history/ops.jsonl` | The op log (section 4). Optional. | deflate |
+| `Data/<identifier>` | Media bytes, flat, keyed by resource identifier. | stored |
+| `Fonts/...` | Reserved for embedded fonts. | deflate |
+
+Media under `Data/` is stored uncompressed (it is usually compressed
+already). Readers MUST accept both stored and deflated entries anywhere.
+
+Any other entry, directory entries (names ending in `/`) included, is kept
+as it is and written back unchanged by writers that do not understand it.
+A media entry with no resource referencing it is kept too.
+
+### Entry names
+
+Every entry name, and every media identifier, MUST be a safe relative path:
+
+- no backslash (`\`);
+- no leading `/`;
+- no drive prefix such as `C:`;
+- no `..` path segment.
+
+A reader MUST refuse a package containing an unsafe name. A media
+identifier MUST NOT be empty or end in `/`. Names of extra entries MUST NOT
+collide with the layout above (`manifest.json`, `main.json`,
+`history/ops.jsonl`, or a non-directory name under `Data/`).
+
+### Size limits
+
+Before decompressing anything, a reader checks each entry's declared
+uncompressed size and their running total. `mynote_core` refuses a package
+in which one entry declares more than **2 GiB** or all entries together
+declare more than **4 GiB**, and never inflates an entry past its declared
+size.
+
+## 2. Manifest
+
+`manifest.json` is a JSON object:
+
+```json
+{"format": "mynote", "format_version": "1.0", "generator": "Mynote 0.1.0"}
+```
+
+- `format` (string, required): MUST be `"mynote"`.
+- `format_version` (string, required): `"<major>.<minor>"`.
+- `generator` (string): the writing application and version; informative.
+
+Unknown manifest fields are allowed and ignored.
+
+## 3. `main.json`
+
+`main.json` is a JSON object: the whole presentation as one document,
+described by the JSON Schema
+[schema/mynote-1.0.schema.json](schema/mynote-1.0.schema.json). In short:
+it mirrors the `.keyx` presentation model; every object of a known type
+carries `"type_identifier": "org.mynote.content.<name>"`; every object
+allows additional properties, which readers keep and write back.
+
+## 4. `history/ops.jsonl`
+
+The op log: one JSON object per line (UTF-8, `\n` separated), in the order
+the writer applied them. Blank lines are ignored. Two op kinds exist:
+
+```json
+{"op": "create", "id": "<ObjectId>", "type": "<node type>", "stamp": [<counter>, "<actor>"]}
+{"op": "set", "id": "<ObjectId>", "key": "<prop key>", "value": <JSON>, "stamp": [<counter>, "<actor>"]}
+```
+
+- `id`: the target node id (a string; Mynote writes 26-character Crockford
+  base32 ids, but any string is valid).
+- `stamp`: a Lamport stamp `[counter, actor]`; `counter` is an integer,
+  `actor` a string. Stamps order by `counter`, then by `actor` (string
+  comparison). Each op has a unique `(stamp, id, key)`.
+- `create`: creates node `id` with a fixed `type`. A second create of an
+  existing id is ignored.
+- `set`: sets property `key` of node `id` to `value` (any JSON value). The
+  write with the greatest stamp wins (last-writer-wins register). A `set`
+  that arrives before the node's `create` is held until the create.
+
+Applying the same set of ops in any order, any number of times, gives the
+same state. The op grammar is closed: a reader MUST fail on an unknown op
+kind (`mynote_core` throws `MynoteFormatException`).
+
+## 5. Precedence
+
+When the package holds a `history/ops.jsonl` with at least one op, **the op
+log is the source of truth** and `main.json` is a snapshot derived from it,
+written for tools that do not replay ops; readers that replay the log
+ignore `main.json`'s content (it must still be a JSON object). A tool that
+edits `main.json` MUST drop `history/ops.jsonl`, or its edits are lost on
+the next open.
+
+A package without the op log, or with an empty one, is opened from
+`main.json`: the reader seeds a new store from it with ops stamped by the
+opening user's actor.
+
+## 6. Store layout
+
+The op log builds a tree of nodes. This is the layout the ops describe.
+
+### Nodes and lists
+
+The root node has id `presentation` and type `presentation`. Node types:
+`presentation`, `layout`, `slide`, `textbox`, `shape`, `image`, `group`.
+A node of any other type under `contents` or `children` is an object of a
+variant this version does not know (see `unknown_raw`); under `layouts` or
+`slides` it is skipped.
+
+Children are kept in named lists:
+
+| Parent | List | Children |
+| --- | --- | --- |
+| presentation | `layouts` | layout nodes |
+| presentation | `slides` | slide nodes |
+| layout, slide | `contents` | canvas objects, back to front |
+| group | `children` | canvas objects, back to front |
+
+### Reserved keys
+
+- `$position`: `{"parent": <id>, "list": <name>, "key": <order key>}`, or
+  absent/`null` for the root. Children of a list are ordered by `(key, id)`
+  (string comparison). Order keys are fractional-index strings over
+  `0-9A-Za-z` that never end in `0`. A node whose ancestor chain has a cycle
+  is not shown.
+- `$deleted`: `true` when the node is deleted (a tombstone). Its subtree is
+  kept, so restoring the node restores the subtree.
+
+### Property keys
+
+Absent properties take their defaults. Nested values are single registers
+holding the model value's JSON shape (without `type_identifier`s).
+
+- **presentation**: `slide_size` (`{"width", "height"}` plus extra keys),
+  `theme_name`, `theme_ext` (map of extra `theme` keys), `stylesheet`.
+- **layout**: `name`, `background` (fill).
+- **slide**: `layout` (layout name), `is_skipped`, `background` (fill),
+  `presenter_notes` (text).
+- **every canvas object**: `source_kind` (`user`/`placeholder`/`layout`),
+  `placeholder_type`, `placeholder_ext` (extra `placeholder_info` keys),
+  `is_visible`, `slide_object_ext` (extra slide-object keys), `position`
+  (`{"x", "y"}` plus extra keys), `size`, `rotation`, `opacity`, `locked`,
+  `geometry_ext` (extra geometry keys).
+- **textbox**: `text`, `fill`, `stroke`.
+- **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`.
+- **image**: `resource`, `mask`, `stroke`, `shadow`, `description`.
+- **unknown variant**: `unknown_raw`, the variant's value from `main.json`,
+  kept verbatim.
+
+The `*_ext` registers and `unknown_raw` hold values (maps or any JSON); they
+are written only when non-empty.
+
+### Unknown keys: the `u:` prefix
+
+Keys a model object does not understand (its `unknown` map, for example a
+property added by a newer version) are stored as properties of that
+object's node under the prefix `u:`: unknown key `k` becomes property
+`u:k`. So an unknown `"rotation"` on a canvas object is `u:rotation` and
+never overwrites the geometry, and an unknown `"$deleted"` on a slide is
+`u:$deleted` and never deletes it. On projection, `u:` properties go back
+into `unknown` without the prefix.
+
+An unprefixed property the reader does not recognise (written by a newer
+client's ops) and a recognised property whose value is malformed also go
+into `unknown`, under their own key; if a `u:` property has the same key,
+the `u:` one wins.
+
+## 7. Versions
+
+`format_version` is `"<major>.<minor>"`.
+
+- A 1.x reader opens any 1.x file, whatever its minor version, and refuses
+  a file with a higher major version.
+- Within a major version only additions older readers can carry along
+  unread are allowed: new properties, node types and object variants. They
+  are kept as unknown data and written back.
+- The op-log grammar is closed: a new op kind, or a new field on an
+  `ops.jsonl` line, requires a major version bump.
+- Writers always write the version they implement (`1.0` for this
+  library).
+
+## Known limitations
+
+These are to be decided before format 1.0 is frozen:
+
+- **Text is a single last-writer-wins register.** A text box's whole text
+  is one property, and each keystroke writes the whole text again. Two
+  users editing the same text box concurrently lose writes: the later
+  stamp wins entirely.
+- **No log compaction.** The op log keeps every op ever applied, including
+  every overwritten text value, so it grows without bound.
