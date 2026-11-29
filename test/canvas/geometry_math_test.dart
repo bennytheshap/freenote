@@ -389,25 +389,13 @@ void main() {
       final source = const Size(400, 200);
 
       // Drag left edge far past right edge: width clamps to 5%.
-      final minCrop = resizeCrop(
-        c,
-        Handle.left,
-        const Offset(500, 0),
-        box,
-        source,
-      );
+      final minCrop = resizeCrop(c, Handle.left, const Offset(500, 0), box);
       expect(minCrop.width, closeTo(0.05, 1e-9));
       expect(minCrop.left, closeTo(0.95, 1e-9));
       expect(minCrop.isValid, isTrue);
 
       // Drag right edge inward by 50 pt -> crop width = 0.75.
-      final next = resizeCrop(
-        c,
-        Handle.right,
-        const Offset(-50, 0),
-        box,
-        source,
-      );
+      final next = resizeCrop(c, Handle.right, const Offset(-50, 0), box);
       expect(next.left, closeTo(0.0, 1e-9));
       expect(next.width, closeTo(0.75, 1e-9));
 
@@ -419,6 +407,150 @@ void main() {
       expect(newScaleX, closeTo(oldScaleX, 1e-9));
       expect(newG.size.width, closeTo(150, 1e-9));
       expect(newG.position.x, closeTo(100, 1e-9));
+    });
+
+    test('resizeCrop never throws on narrow or right-edge crops', () {
+      const box = Size(30, 30);
+      final narrow = core.CropRect(left: 0, top: 0, width: 0.03, height: 0.03);
+      final edge = core.CropRect(
+        left: 0.97,
+        top: 0.97,
+        width: 0.03,
+        height: 0.03,
+      );
+      for (final c in [narrow, edge]) {
+        for (final h in Handle.values) {
+          for (final d in const [
+            Offset(5, 5),
+            Offset(-5, -5),
+            Offset(0, 0),
+            Offset(1000, -1000),
+          ]) {
+            final r = resizeCrop(c, h, d, box);
+            expect(r.isValid, isTrue, reason: '$c $h $d');
+          }
+        }
+        // A press without movement leaves the narrow crop as it is (not
+        // silently widened to 5%).
+        expect(resizeCrop(c, Handle.left, Offset.zero, box), c);
+        expect(resizeCrop(c, Handle.bottomRight, Offset.zero, box), c);
+      }
+      // Growing a narrow crop still works.
+      final grown = resizeCrop(narrow, Handle.right, const Offset(30, 0), box);
+      expect(grown.width, closeTo(0.06, 1e-9));
+      expect(grown.left, 0);
+    });
+
+    test('flipped images: handles and pan follow the visual edges', () {
+      final c = core.CropRect(left: 0.2, top: 0.2, width: 0.5, height: 0.5);
+      const box = Size(200, 200); // fullW = fullH = 400
+      // flipH: dragging the VISUAL left handle inward by 40 trims the
+      // source's RIGHT edge.
+      final h = resizeCrop(
+        c,
+        Handle.left,
+        const Offset(40, 0),
+        box,
+        flipHorizontal: true,
+      );
+      expect(h.left, closeTo(0.2, 1e-9));
+      expect(h.width, closeTo(0.4, 1e-9));
+      // The frame shrinks from the visual left: its left moves right by 40.
+      final g = geo(100, 100, 200, 200, flipH: true);
+      final hg = cropFrameGeometry(g, c, h);
+      expect(hg.position.x, closeTo(140, 1e-9));
+      expect(hg.size.width, closeTo(160, 1e-9));
+      expect(hg.position.y, closeTo(100, 1e-9));
+      expect(hg.flipHorizontal, isTrue);
+
+      // flipV: dragging the visual top handle down by 40 trims the bottom.
+      final v = resizeCrop(
+        c,
+        Handle.top,
+        const Offset(0, 40),
+        box,
+        flipVertical: true,
+      );
+      expect(v.top, closeTo(0.2, 1e-9));
+      expect(v.height, closeTo(0.4, 1e-9));
+      final vg = cropFrameGeometry(geo(100, 100, 200, 200, flipV: true), c, v);
+      expect(vg.position.y, closeTo(140, 1e-9));
+      expect(vg.size.height, closeTo(160, 1e-9));
+
+      // Both: visual top-left corner maps to the source bottom-right.
+      final b = resizeCrop(
+        c,
+        Handle.topLeft,
+        const Offset(40, 40),
+        box,
+        flipHorizontal: true,
+        flipVertical: true,
+      );
+      expect(b.left, closeTo(0.2, 1e-9));
+      expect(b.top, closeTo(0.2, 1e-9));
+      expect(b.width, closeTo(0.4, 1e-9));
+      expect(b.height, closeTo(0.4, 1e-9));
+      final bg = cropFrameGeometry(
+        geo(100, 100, 200, 200, flipH: true, flipV: true),
+        c,
+        b,
+      );
+      expect(topLeftOf(bg), near(const Offset(140, 140)));
+
+      // Visual right handle outward on flipH grows the source's LEFT edge;
+      // the frame grows to the visual right with its left fixed.
+      final r = resizeCrop(
+        c,
+        Handle.right,
+        const Offset(40, 0),
+        box,
+        flipHorizontal: true,
+      );
+      expect(r.left, closeTo(0.1, 1e-9));
+      expect(r.width, closeTo(0.6, 1e-9));
+      final rg = cropFrameGeometry(g, c, r);
+      expect(rg.position.x, closeTo(100, 1e-9));
+      expect(rg.size.width, closeTo(240, 1e-9));
+
+      // Pan: dragging right on a flipped image moves the picture right,
+      // i.e. reveals more of the source's RIGHT (left increases).
+      final p = panCrop(c, const Offset(40, 0), box, flipHorizontal: true);
+      expect(p.left, closeTo(0.3, 1e-9));
+      final pv = panCrop(c, const Offset(0, 40), box, flipVertical: true);
+      expect(pv.top, closeTo(0.3, 1e-9));
+      expect(pv.left, closeTo(0.2, 1e-9));
+    });
+
+    test('full image geometry of a flipped crop sits behind the frame', () {
+      final c = core.CropRect(left: 0.2, top: 0.1, width: 0.5, height: 0.5);
+      final full = fullImageGeometry(geo(100, 100, 200, 200, flipH: true), c);
+      // Source width 400: visual left of the full image is at
+      // 100 - (1 - 0.7) * 400 = -20; top unflipped: 100 - 0.1 * 400 = 60.
+      expect(full.position.x, closeTo(-20, 1e-9));
+      expect(full.position.y, closeTo(60, 1e-9));
+      expect(full.size.width, closeTo(400, 1e-9));
+    });
+
+    test('flipped and rotated: frame keeps the image fixed on the slide', () {
+      // Rotation 90 + flipH; trimming the visual left keeps the visual
+      // right edge (in object space) fixed on the slide.
+      final g = geo(100, 100, 200, 100, rotation: 90, flipH: true);
+      final c = core.CropRect(left: 0, top: 0, width: 0.5, height: 1);
+      final n = resizeCrop(
+        c,
+        Handle.left,
+        const Offset(50, 0),
+        const Size(200, 100),
+        flipHorizontal: true,
+      );
+      expect(n.left, closeTo(0, 1e-9));
+      expect(n.width, closeTo(0.375, 1e-9));
+      final ng = cropFrameGeometry(g, c, n);
+      final before = objectCorners(g);
+      final after = objectCorners(ng);
+      // Visual right edge (corners 1 and 2) stays put.
+      expect(after[1], near(before[1]));
+      expect(after[2], near(before[2]));
     });
   });
 }

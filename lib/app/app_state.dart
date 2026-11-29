@@ -86,7 +86,7 @@ final class AppState extends ChangeNotifier {
   AppState({DocumentSession? session, AppServices? services})
     : services = services ?? AppServices() {
     _session = session;
-    _session?.addListener(notifyListeners);
+    _session?.addListener(_onSession);
     final auto = this.services.autosaver;
     if (auto != null) {
       auto.beforeSave = editors.flushAll;
@@ -150,12 +150,27 @@ final class AppState extends ChangeNotifier {
 
   ObjectId? _cropObject;
 
-  /// The image object currently in crop mode, or null.
+  /// The image object currently in crop mode, or null. The single source of
+  /// truth for crop mode: it is cleared (not merely hidden) as soon as the
+  /// selection stops being exactly that one unlocked image, a modal opens
+  /// or the session changes, so crop mode never comes back on its own.
   ObjectId? get cropObject {
+    if (_cropObject != null && !_cropStillValid()) _cropObject = null;
+    return _cropObject;
+  }
+
+  bool _cropStillValid() {
     final id = _cropObject;
-    if (id == null || !canCropSelection) return null;
+    if (id == null || !canCropSelection) return false;
     final sel = _session!.selection as ObjectSelection;
-    return sel.objects.single == id ? id : null;
+    return sel.objects.single == id;
+  }
+
+  /// Session changes: drop a crop mode whose condition no longer holds,
+  /// then tell listeners.
+  void _onSession() {
+    if (_cropObject != null && !_cropStillValid()) _cropObject = null;
+    notifyListeners();
   }
 
   /// Whether the current selection can enter crop mode: exactly one unlocked
@@ -226,10 +241,10 @@ final class AppState extends ChangeNotifier {
   void _swap(DocumentSession? next) {
     final old = _session;
     final oldPath = old?.path;
-    old?.removeListener(notifyListeners);
+    old?.removeListener(_onSession);
     _session = next;
     _cropObject = null;
-    next?.addListener(notifyListeners);
+    next?.addListener(_onSession);
     final auto = services.autosaver;
     if (next == null) {
       auto?.detach();
@@ -290,6 +305,7 @@ final class AppState extends ChangeNotifier {
 
   void _changeModals(int delta) {
     _modals = (_modals + delta).clamp(0, 1 << 30);
+    if (_modals > 0) _cropObject = null;
     scheduleMicrotask(() {
       if (!_disposed) notifyListeners();
     });
@@ -670,7 +686,7 @@ final class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _session?.removeListener(notifyListeners);
+    _session?.removeListener(_onSession);
     services.autosaver?.dispose();
     super.dispose();
   }

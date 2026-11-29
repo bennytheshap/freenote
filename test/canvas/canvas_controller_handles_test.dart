@@ -74,6 +74,9 @@ final class _CloseToGeo extends Matcher {
   Description describe(Description d) => d.add('close to $g');
 }
 
+Matcher near(Offset o) =>
+    predicate<Offset>((p) => (p - o).distance < 1e-6, 'is within 1e-6 of $o');
+
 Offset centreOf(String id) => objectCenter(geoOf(id));
 
 void main() {
@@ -519,6 +522,182 @@ void main() {
         const ResizeHandle(Handle.topLeft),
       );
       expect(c.handleAt(const Offset(1510, 905)), isNull);
+    });
+  });
+
+  group('crop handles', () {
+    /// Replaces the fixture with one image `im` at 100,100 200x200 (plus
+    /// shape `b` far away) and enters crop mode on it.
+    void useImage({
+      core.CropRect crop = core.CropRect.full,
+      double rotation = 0,
+      bool flipH = false,
+      bool flipV = false,
+    }) {
+      c.dispose();
+      session.dispose();
+      session = sessionWith(
+        oneSlide([
+          slideObject(
+            'im',
+            core.ImageObject(
+              geometry: geo(
+                x: 100,
+                y: 100,
+                w: 200,
+                h: 200,
+                rotation: rotation,
+                flipH: flipH,
+                flipV: flipV,
+              ),
+              resource: core.Resource.indirect('a.png'),
+              crop: crop,
+            ),
+          ),
+          rect('b', geo(x: 1500, y: 800)),
+        ]),
+      );
+      c = CanvasController(session: session, scale: () => scale);
+      expect(c.beginCrop('im'), isTrue);
+    }
+
+    core.ImageObject img() =>
+        core.locateObject(session.presentation, 'im')!.object.object
+            as core.ImageObject;
+
+    /// Asserts exactly one 'Crop Image' step was added since [rev] and that
+    /// undoing it restores [geometry] and [crop].
+    void expectOneCropStep(
+      int rev,
+      core.Geometry geometry,
+      core.CropRect crop,
+    ) {
+      expect(session.revision, rev + 1);
+      expect(session.undo.undoLabel, 'Crop Image');
+      session.undoLast();
+      expect(session.undo.undoLabel, isNot('Crop Image'));
+      expect(img().geometry, closeToGeo(geometry));
+      expect(img().crop, crop);
+    }
+
+    final half = core.CropRect(left: 0.2, top: 0.2, width: 0.5, height: 0.5);
+
+    test('flipH: the visual left handle trims the source right edge', () {
+      useImage(crop: half, flipH: true);
+      final g0 = img().geometry;
+      final rev = session.revision;
+      drag(const [Offset(100, 200), Offset(120, 200), Offset(140, 200)]);
+      expect(img().crop.left, closeTo(0.2, 1e-9));
+      expect(img().crop.width, closeTo(0.4, 1e-9));
+      expect(img().geometry, closeToGeo(geo(x: 140, y: 100, w: 160, h: 200)));
+      expect(img().geometry.flipHorizontal, isTrue);
+      expectOneCropStep(rev, g0, half);
+    });
+
+    test('flipV and both: corner handles follow the visual corner', () {
+      useImage(crop: half, flipV: true);
+      drag(const [Offset(300, 100), Offset(300, 140)]); // visual top-right
+      expect(img().crop.top, closeTo(0.2, 1e-9));
+      expect(img().crop.height, closeTo(0.4, 1e-9));
+      expect(img().geometry, closeToGeo(geo(x: 100, y: 140, w: 200, h: 160)));
+
+      useImage(crop: half, flipH: true, flipV: true);
+      drag(const [Offset(100, 100), Offset(140, 140)]); // visual top-left
+      expect(img().crop.left, closeTo(0.2, 1e-9));
+      expect(img().crop.top, closeTo(0.2, 1e-9));
+      expect(img().crop.width, closeTo(0.4, 1e-9));
+      expect(img().crop.height, closeTo(0.4, 1e-9));
+      expect(img().geometry, closeToGeo(geo(x: 140, y: 140, w: 160, h: 160)));
+    });
+
+    test('flipped pan: the picture follows the pointer', () {
+      useImage(crop: half, flipH: true, flipV: true);
+      final g0 = img().geometry;
+      final rev = session.revision;
+      drag(const [Offset(200, 200), Offset(240, 220)]);
+      // Source 400 wide: dragging +40,+20 visually moves left/top by
+      // +0.1/+0.05 on a mirrored image; the frame does not move.
+      expect(img().crop.left, closeTo(0.3, 1e-9));
+      expect(img().crop.top, closeTo(0.25, 1e-9));
+      expect(img().geometry, closeToGeo(g0));
+      expectOneCropStep(rev, g0, half);
+    });
+
+    test('rotated and flipped: the visual opposite edge stays put', () {
+      useImage(crop: half, rotation: 90, flipH: true);
+      final before = objectCorners(img().geometry);
+      // Rotation 90 (counter-clockwise): the object's local left edge
+      // (local x = 0) is on screen at the bottom, y = 300; local +x points
+      // up. Drag that handle up by 40 (local +40).
+      drag(const [Offset(200, 300), Offset(200, 260)]);
+      expect(img().crop.left, closeTo(0.2, 1e-9));
+      expect(img().crop.width, closeTo(0.4, 1e-9));
+      final after = objectCorners(img().geometry);
+      expect(after[1], near(before[1]));
+      expect(after[2], near(before[2]));
+    });
+
+    test('rotated: a pan moves along the object axes', () {
+      useImage(crop: half, rotation: 90);
+      // Screen up = local +x on a 90-degree object: left decreases.
+      drag(const [Offset(200, 200), Offset(200, 160)]);
+      expect(img().crop.left, closeTo(0.1, 1e-9));
+      expect(img().crop.top, closeTo(0.2, 1e-9));
+    });
+
+    test('already-cropped narrow image: handles never throw', () {
+      final narrow = core.CropRect(left: 0.97, top: 0, width: 0.03, height: 1);
+      useImage(crop: narrow);
+      // Right handle of a crop ending at the source edge.
+      drag(const [Offset(300, 200), Offset(320, 200), Offset(250, 200)]);
+      expect(img().crop.isValid, isTrue);
+      expect(img().crop.width, lessThanOrEqualTo(0.03 + 1e-9));
+      // A crop narrower than 5% at the source's left edge.
+      useImage(crop: core.CropRect(left: 0, top: 0, width: 0.03, height: 0.03));
+      drag(const [Offset(100, 100), Offset(130, 130), Offset(120, 110)]);
+      expect(img().crop.isValid, isTrue);
+      useImage(crop: narrow);
+      final rev = session.revision;
+      // Left handle inward, then far outward.
+      drag(const [Offset(100, 200), Offset(150, 200), Offset(-500, 200)]);
+      expect(img().crop.isValid, isTrue);
+      expect(session.undo.undoLabel, 'Crop Image');
+      expect(session.revision, rev + 1);
+      // Right handle of the now wider crop past the source edge.
+      final r = img().geometry.position.x + img().geometry.size.width;
+      drag([Offset(r, 200), Offset(r + 500, 200)]);
+      expect(img().crop.isValid, isTrue);
+      expect(img().crop.left + img().crop.width, lessThanOrEqualTo(1 + 1e-9));
+    });
+
+    test('Esc during a crop drag (endCrop) leaves no edit', () {
+      useImage(crop: half);
+      final rev = session.revision;
+      c.pointerDown(const Offset(100, 200), none);
+      c.pointerMove(const Offset(150, 200), none);
+      expect(c.cropPreview, isNotNull);
+      c.endCrop();
+      c.pointerMove(const Offset(160, 200), none);
+      c.pointerUp(const Offset(160, 200), none);
+      expect(session.revision, rev);
+      expect(img().crop, half);
+      expect(c.preview, isEmpty);
+    });
+
+    test('the hidden rotate handle does nothing in crop mode', () {
+      useImage();
+      final rev = session.revision;
+      // The rotate handle sits above the top edge's centre.
+      final f = c.handleFrame!;
+      final p = [for (var y = 99.0; y > 40; y -= 1) Offset(200, y)]
+          .firstWhere((p) => handleAtPoint(f.box, p, scale: 1) is RotateHandle);
+      c.pointerDown(p, none);
+      expect(c.gesture, isNot(isA<RotateGesture>()));
+      c.pointerMove(p + const Offset(80, 0), none);
+      c.pointerUp(p + const Offset(80, 0), none);
+      expect(session.revision, rev);
+      expect(img().geometry.rotation, 0);
+      expect(c.mode, CanvasMode.crop);
     });
   });
 }

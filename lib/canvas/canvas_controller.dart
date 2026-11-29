@@ -673,6 +673,12 @@ final class CanvasController extends ChangeNotifier {
     final f = handleFrame;
     if (f != null && f.slide == slide) {
       final h = _handleOf(f, p);
+      if (h is RotateHandle && !hitObject(g, p)) {
+        // The rotate handle is hidden in crop mode: a press where it sits
+        // is consumed (no rotate, crop mode stays).
+        _gesture = InertGesture(revision);
+        return true;
+      }
       if (h is ResizeHandle) {
         _gesture = CropResizeGesture(
           slide: slide,
@@ -716,13 +722,22 @@ final class CanvasController extends ChangeNotifier {
       g.startCrop,
       d,
       Size(g.geometry.size.width, g.geometry.size.height),
+      flipHorizontal: g.geometry.flipHorizontal,
+      flipVertical: g.geometry.flipVertical,
     );
   }
 
   (core.CropRect, core.Geometry) _resizedCrop(CropResizeGesture g, Offset p) {
     final d = _localDelta(g.startGeometry, g.start, p);
     final box = Size(g.startGeometry.size.width, g.startGeometry.size.height);
-    final crop = resizeCrop(g.startCrop, g.handle, d, box, box);
+    final crop = resizeCrop(
+      g.startCrop,
+      g.handle,
+      d,
+      box,
+      flipHorizontal: g.startGeometry.flipHorizontal,
+      flipVertical: g.startGeometry.flipVertical,
+    );
     final geom = cropFrameGeometry(g.startGeometry, g.startCrop, crop);
     return (crop, geom);
   }

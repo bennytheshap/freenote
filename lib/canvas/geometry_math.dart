@@ -262,10 +262,59 @@ core.Geometry? sanitizeGeometry(core.Geometry g) {
 /// Minimum fraction of the source image width/height kept by [resizeCrop].
 const kMinCropFraction = 0.05;
 
-/// Pans [c] by [delta] (unrotated object-local slide points) for an image
-/// currently displayed in [box]. Dragging right reveals more of the left of
-/// the source image (so `left` decreases). Stays inside the unit square.
-core.CropRect panCrop(core.CropRect c, Offset delta, Size box) {
+/// The handle of the source-space crop rectangle that the visual handle [h]
+/// moves on an image mirrored by [flipHorizontal] / [flipVertical] (the
+/// image is painted cropped, then mirrored about the frame centre, so the
+/// visual left edge shows the source's right edge).
+Handle cropHandleFor(
+  Handle h, {
+  bool flipHorizontal = false,
+  bool flipVertical = false,
+}) {
+  var hx = switch (h) {
+    Handle.topLeft || Handle.left || Handle.bottomLeft => -1,
+    Handle.topRight || Handle.right || Handle.bottomRight => 1,
+    _ => 0,
+  };
+  var hy = switch (h) {
+    Handle.topLeft || Handle.top || Handle.topRight => -1,
+    Handle.bottomLeft || Handle.bottom || Handle.bottomRight => 1,
+    _ => 0,
+  };
+  if (flipHorizontal) hx = -hx;
+  if (flipVertical) hy = -hy;
+  return switch ((hx, hy)) {
+    (-1, -1) => Handle.topLeft,
+    (0, -1) => Handle.top,
+    (1, -1) => Handle.topRight,
+    (1, 0) => Handle.right,
+    (1, 1) => Handle.bottomRight,
+    (0, 1) => Handle.bottom,
+    (-1, 1) => Handle.bottomLeft,
+    _ => Handle.left,
+  };
+}
+
+/// [delta] (visual, unrotated object-local) expressed in the unmirrored
+/// source direction of an image flipped by [flipHorizontal] / [flipVertical].
+Offset _cropDelta(Offset delta, bool flipHorizontal, bool flipVertical) =>
+    Offset(
+      flipHorizontal ? -delta.dx : delta.dx,
+      flipVertical ? -delta.dy : delta.dy,
+    );
+
+/// Pans [c] by [delta] (unrotated object-local slide points, as seen on
+/// screen) for an image currently displayed in [box], mirrored by
+/// [flipHorizontal] / [flipVertical]. The picture follows the pointer:
+/// dragging right on an unflipped image reveals more of the left of the
+/// source (so `left` decreases). Stays inside the unit square.
+core.CropRect panCrop(
+  core.CropRect c,
+  Offset delta,
+  Size box, {
+  bool flipHorizontal = false,
+  bool flipVertical = false,
+}) {
   if (!c.isValid ||
       !delta.dx.isFinite ||
       !delta.dy.isFinite ||
@@ -273,12 +322,13 @@ core.CropRect panCrop(core.CropRect c, Offset delta, Size box) {
       box.height <= 0) {
     return c;
   }
+  final d = _cropDelta(delta, flipHorizontal, flipVertical);
   final fullW = box.width / c.width;
   final fullH = box.height / c.height;
   final maxLeft = math.max(0.0, 1.0 - c.width);
   final maxTop = math.max(0.0, 1.0 - c.height);
-  final left = (c.left - delta.dx / fullW).clamp(0.0, maxLeft).toDouble();
-  final top = (c.top - delta.dy / fullH).clamp(0.0, maxTop).toDouble();
+  final left = (c.left - d.dx / fullW).clamp(0.0, maxLeft).toDouble();
+  final top = (c.top - d.dy / fullH).clamp(0.0, maxTop).toDouble();
   return core.CropRect(
     left: left,
     top: top,
@@ -288,66 +338,85 @@ core.CropRect panCrop(core.CropRect c, Offset delta, Size box) {
   );
 }
 
-/// Resizes [c] by dragging handle [h] by [delta] (unrotated object-local
-/// slide points) for an image displayed in [box] whose source pixels have size
-/// [source]. Keeps the result inside the unit square, never below 5% per side
-/// ([kMinCropFraction]), and preserves the displayed pixel scale when paired
-/// with [cropFrameGeometry].
+/// Resizes [c] by dragging the visual handle [h] by [delta] (unrotated
+/// object-local slide points, as seen on screen) for an image displayed in
+/// [box], mirrored by [flipHorizontal] / [flipVertical]. Keeps the result
+/// inside the unit square and never shrinks a side below 5%
+/// ([kMinCropFraction]) or below its starting size when that is already
+/// smaller (a stored narrow crop is never silently widened). Preserves the
+/// displayed pixel scale when paired with [cropFrameGeometry].
 core.CropRect resizeCrop(
   core.CropRect c,
   Handle h,
   Offset delta,
-  Size box,
-  Size source,
-) {
+  Size box, {
+  bool flipHorizontal = false,
+  bool flipVertical = false,
+}) {
   if (!c.isValid ||
       !delta.dx.isFinite ||
       !delta.dy.isFinite ||
       box.width <= 0 ||
-      box.height <= 0 ||
-      source.width <= 0 ||
-      source.height <= 0) {
+      box.height <= 0) {
     return c;
   }
+  final d = _cropDelta(delta, flipHorizontal, flipVertical);
+  final handle = cropHandleFor(
+    h,
+    flipHorizontal: flipHorizontal,
+    flipVertical: flipVertical,
+  );
   final fullW = box.width / c.width;
   final fullH = box.height / c.height;
-  final dx = delta.dx / fullW;
-  final dy = delta.dy / fullH;
-  final minW = math.min(kMinCropFraction, 1.0);
-  final minH = math.min(kMinCropFraction, 1.0);
+  final dx = d.dx / fullW;
+  final dy = d.dy / fullH;
+  final minW = math.min(kMinCropFraction, c.width);
+  final minH = math.min(kMinCropFraction, c.height);
 
   var left = c.left;
   var top = c.top;
   var right = c.left + c.width;
   var bottom = c.top + c.height;
-
-  switch (h) {
+  // min/max instead of clamp: the bounds can never invert and throw.
+  switch (handle) {
     case Handle.topLeft || Handle.left || Handle.bottomLeft:
-      left = (left + dx).clamp(0.0, right - minW).toDouble();
+      left = math.max(0.0, math.min(left + dx, right - minW));
     case Handle.topRight || Handle.right || Handle.bottomRight:
-      right = (right + dx).clamp(left + minW, 1.0).toDouble();
+      right = math.max(math.min(right + dx, math.max(1.0, right)), left + minW);
     case Handle.top || Handle.bottom:
       break;
   }
-  switch (h) {
+  switch (handle) {
     case Handle.topLeft || Handle.top || Handle.topRight:
-      top = (top + dy).clamp(0.0, bottom - minH).toDouble();
+      top = math.max(0.0, math.min(top + dy, bottom - minH));
     case Handle.bottomLeft || Handle.bottom || Handle.bottomRight:
-      bottom = (bottom + dy).clamp(top + minH, 1.0).toDouble();
+      bottom = math.max(
+        math.min(bottom + dy, math.max(1.0, bottom)),
+        top + minH,
+      );
     case Handle.left || Handle.right:
       break;
   }
-  return core.CropRect(
+  if (left == c.left &&
+      top == c.top &&
+      right == c.left + c.width &&
+      bottom == c.top + c.height) {
+    return c;
+  }
+  final next = core.CropRect(
     left: left,
     top: top,
-    width: (right - left).clamp(minW, 1.0 - left).toDouble(),
-    height: (bottom - top).clamp(minH, 1.0 - top).toDouble(),
+    width: right - left,
+    height: bottom - top,
     unknown: c.unknown,
   );
+  return next.isValid ? next : c;
 }
 
 /// The frame geometry corresponding to [newCrop] when [oldGeom] displayed
-/// [oldCrop], keeping the source image's position and scale fixed on the slide.
+/// [oldCrop], keeping the source image's position and scale fixed on the
+/// slide. On a mirrored axis the source's right (bottom) edge is the frame's
+/// visual left (top) edge.
 core.Geometry cropFrameGeometry(
   core.Geometry oldGeom,
   core.CropRect oldCrop,
@@ -364,8 +433,14 @@ core.Geometry cropFrameGeometry(
   final fullH = oldGeom.size.height / oldCrop.height;
   final newW = math.max(newCrop.width * fullW, kMinObjectSize);
   final newH = math.max(newCrop.height * fullH, kMinObjectSize);
-  final leftLocal = (newCrop.left - oldCrop.left) * fullW;
-  final topLocal = (newCrop.top - oldCrop.top) * fullH;
+  final leftLocal = oldGeom.flipHorizontal
+      ? ((oldCrop.left + oldCrop.width) - (newCrop.left + newCrop.width)) *
+            fullW
+      : (newCrop.left - oldCrop.left) * fullW;
+  final topLocal = oldGeom.flipVertical
+      ? ((oldCrop.top + oldCrop.height) - (newCrop.top + newCrop.height)) *
+            fullH
+      : (newCrop.top - oldCrop.top) * fullH;
   final oldCenterLocal = Offset(
     oldGeom.size.width / 2,
     oldGeom.size.height / 2,

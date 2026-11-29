@@ -7,6 +7,7 @@ import 'package:freenote/app/app_state.dart';
 import 'package:freenote/app/scope.dart';
 import 'package:freenote/canvas/interaction/canvas_interaction.dart';
 import 'package:freenote/document/document_session.dart';
+import 'package:freenote/document/object_commands.dart';
 import 'package:freenote/document/selection.dart';
 import 'package:freenote/shell/alerts.dart';
 import 'package:freenote/shell/canvas/canvas_viewport.dart';
@@ -353,5 +354,78 @@ void main() {
     await g.up();
     await t.pump();
     expect(s.revision, rev);
+  });
+
+  group('crop mode does not switch itself back on', () {
+    /// Image `im` at 100,100 400x400 and shape `b` at 1000,100.
+    DocumentSession imageSession() => sessionWith(
+      oneSlide([
+        slideObject(
+          'im',
+          core.ImageObject(
+            geometry: geo(x: 100, y: 100, w: 400, h: 400),
+            resource: core.Resource.indirect('a.png'),
+          ),
+        ),
+        rect('b', geo(x: 1000, y: 100)),
+      ]),
+    );
+
+    Future<(AppState, DocumentSession)> enterCrop(WidgetTester t) async {
+      final s = imageSession();
+      final app = await pumpCanvas(t, s);
+      s.select(ObjectSelection('s1', {'im'}));
+      await t.pump();
+      app.setCropObject('im');
+      await t.pump();
+      expect(app.cropObject, 'im');
+      return (app, s);
+    }
+
+    Future<void> expectDragMoves(
+      WidgetTester t,
+      AppState app,
+      DocumentSession s,
+    ) async {
+      expect(app.cropObject, isNull);
+      // Away from snap candidates: the image moves by 80,80 slide points.
+      await t.pump(const Duration(milliseconds: 400));
+      await dragObject(t, const Offset(300, 300), const Offset(40, 40));
+      expect(s.undo.undoLabel, 'Move');
+      expect(posOf(s, 'im'), const Offset(180, 180));
+      expect(app.cropObject, isNull);
+    }
+
+    testWidgets('after the selection changes and comes back', (t) async {
+      final (app, s) = await enterCrop(t);
+      s.select(SlideSelection(const ['s1']));
+      await t.pump();
+      expect(app.cropObject, isNull);
+      s.select(ObjectSelection('s1', {'im'}));
+      await t.pump();
+      await expectDragMoves(t, app, s);
+    });
+
+    testWidgets('after lock and unlock', (t) async {
+      final (app, s) = await enterCrop(t);
+      s.setLocked(true);
+      await t.pump();
+      expect(app.cropObject, isNull);
+      s.setLocked(false);
+      await t.pump();
+      await expectDragMoves(t, app, s);
+    });
+
+    testWidgets('after a modal opens and closes', (t) async {
+      final (app, s) = await enterCrop(t);
+      app.modalShown();
+      await t.pump();
+      await t.pump();
+      expect(app.cropObject, isNull);
+      app.modalHidden();
+      await t.pump();
+      await t.pump();
+      await expectDragMoves(t, app, s);
+    });
   });
 }
