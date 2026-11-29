@@ -179,7 +179,6 @@ void main() {
     });
 
     test('a refused swap releases the scope taken to resolve', () async {
-      final a = await makeFile('a.freenote');
       final b = await makeFile('b.freenote');
       await recents.add(b);
       final app = makeApp(DocumentSession.untitled());
@@ -188,9 +187,26 @@ void main() {
       await app.openRecent(recents.items.first);
       expect(app.session!.path, isNull);
       expect(store.released, [b]);
-      expect(a, isNotEmpty);
       app.dispose();
     });
+
+    test(
+      'Save As onto the same file spelled differently keeps its scope',
+      () async {
+        final a = await makeFile('a.freenote');
+        Directory('${dir.path}/sub').createSync();
+        final r = await DocumentIo().open(a, actor: newActorId());
+        final app = makeApp(
+          DocumentSession(r.document, path: '${dir.path}/sub/../a.freenote'),
+        );
+        dialogs.saveAnswers.add(a);
+        await app.saveAs();
+        await Future<void>.delayed(Duration.zero);
+        expect(app.session!.path, a);
+        expect(store.released, isEmpty);
+        app.dispose();
+      },
+    );
   });
 
   group('menus', () {

@@ -36,7 +36,14 @@ List<_Menu> _structure(TargetPlatform platform) {
     (
       label: 'Freenote',
       groups: [
-        [const _Cmd(CommandId.about)],
+        [
+          // macOS supplies the standard About panel; elsewhere the item
+          // stays (disabled) until Freenote has an About window of its own.
+          if (native(PlatformProvidedMenuItemType.about))
+            const _Provided(PlatformProvidedMenuItemType.about)
+          else
+            const _Cmd(CommandId.about),
+        ],
         [
           if (native(PlatformProvidedMenuItemType.hide))
             const _Provided(PlatformProvidedMenuItemType.hide),

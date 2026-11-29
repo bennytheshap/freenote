@@ -103,6 +103,22 @@ void main() {
     expect(s.selection, SlideSelection([ids[2]]));
   });
 
+  test('undoing a delete of every slide selects a slide again', () {
+    final s = threeSlides();
+    final ids = [for (final sl in s.presentation.slides) sl.id];
+    s.select(SlideSelection(ids, focus: ids[0]));
+    s.edit('Delete Slides', (tx) {
+      for (final id in ids) {
+        tx.delete(id);
+      }
+    });
+    expect(s.selection, const NoSelection());
+    s.undoLast();
+    expect(s.presentation.slides, hasLength(3));
+    expect(s.selection, SlideSelection([ids[0]]));
+    expect(s.focusedSlide, ids[0]);
+  });
+
   test('remote ops reconcile selection too', () {
     final s = threeSlides();
     final ids = [for (final sl in s.presentation.slides) sl.id];

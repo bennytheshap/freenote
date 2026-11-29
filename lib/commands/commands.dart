@@ -49,14 +49,14 @@ final class FreenoteCommands {
     final s = app.session;
     // Nothing may change the document behind an alert or sheet, and no
     // second flow may start while one runs. Quit has its own guard.
-    if (app.modalOpen && id != CommandId.quit && id != CommandId.about) {
-      return false;
-    }
+    if (app.modalOpen && id != CommandId.quit) return false;
     final idle = !app.busy;
     return switch (id) {
       CommandId.newDocument || CommandId.open => idle,
-      CommandId.about || CommandId.quit => true,
-      CommandId.minimize => false,
+      CommandId.quit => true,
+      // The native menu's About panel stands in on macOS (see menus.dart);
+      // there is no About window of our own yet.
+      CommandId.about || CommandId.minimize => false,
       CommandId.close ||
       CommandId.save ||
       CommandId.duplicate ||
@@ -99,8 +99,12 @@ final class FreenoteCommands {
       case CommandId.saveAs:
         app.saveAs();
       case CommandId.undo:
+        // Commit text typed in the notes pane first, so it is the step
+        // undone (as one edit) rather than the change before it.
+        app.notes.flush();
         s!.undoLast();
       case CommandId.redo:
+        app.notes.flush();
         s!.redoLast();
       case CommandId.cut:
         _toFocus(CopySelectionTextIntent.cut(SelectionChangedCause.keyboard));
@@ -149,7 +153,7 @@ final class FreenoteCommands {
         app.zoom = const ZoomFit();
       case CommandId.minimize:
       case CommandId.about:
-        break; // Native window/about handling arrives with the platform shell.
+        break; // Never enabled: the native menu provides both on macOS.
       case CommandId.quit:
         ServicesBinding.instance.exitApplication(AppExitType.cancelable);
     }

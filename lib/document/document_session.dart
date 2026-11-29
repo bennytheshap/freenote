@@ -190,7 +190,9 @@ final class DocumentSession extends ChangeNotifier {
     Selection next = current;
     switch (current) {
       case NoSelection():
-        break;
+        // Slides came back (undo of deleting them all, a remote add):
+        // select one, as Keynote does.
+        if (slides.isNotEmpty) next = _fallback(slides);
       case SlideSelection(slides: final ids, :final focus):
         final kept = [
           for (final id in slides)

@@ -1070,7 +1070,7 @@ testWidgets('crash recovery reopens an unsaved deck', (t) async {
   - `flutter test`: PASS.
   - `flutter analyze`: no issues.
   - `flutter build macos --release`: succeeds.
-  - `codesign -d --entitlements - build/macos/Build/Products/Release/freenote.app`:
+  - `codesign -d --entitlements - build/macos/Build/Products/Release/Freenote.app`:
     lists the three entitlements and no network entitlement.
 - [ ] **Step 5:** Manual check on macOS, recorded in the commit message body:
   - Open a file from outside the container via Open….

@@ -121,8 +121,10 @@ final class AppState extends ChangeNotifier {
   }
 
   /// Swaps in [next] (or none), disposing the previous session and resetting
-  /// zoom to fit.
-  void replaceSession(DocumentSession? next) {
+  /// zoom to fit. Only called right after [_retireCurrent], with no await
+  /// between, so nothing typed since its final flush can be lost; there is
+  /// deliberately no public way to replace a session without settling it.
+  void _swap(DocumentSession? next) {
     final old = _session;
     final oldPath = old?.path;
     old?.removeListener(notifyListeners);
@@ -353,7 +355,7 @@ final class AppState extends ChangeNotifier {
       if (error == null) {
         if (identical(_session, s)) {
           s.markSaved(path: path, revision: revisionAtStart);
-          if (previous != null && previous != path) {
+          if (previous != null && _canonical(previous) != _canonical(path)) {
             unawaited(_release(previous));
           }
         }
@@ -438,10 +440,6 @@ final class AppState extends ChangeNotifier {
   }
 
   static const _maxRetireSaves = 3;
-
-  /// Replaces the session. Only called right after [_retireCurrent], with no
-  /// await between, so nothing typed since its final flush can be lost.
-  void _swap(DocumentSession? next) => replaceSession(next);
 
   /// Deletes the recovery file for [session], on the save queue so it is
   /// ordered after any write already in flight.

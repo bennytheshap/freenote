@@ -27,4 +27,13 @@ void main() {
     }
     expect(FreenoteTheme.fontFamily, 'Inter');
   });
+
+  testWidgets('stays light when the system is in dark mode', (t) async {
+    t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+    await t.pumpWidget(const FreenoteApp(home: Text('x')));
+    final theme = MacosTheme.of(t.element(find.text('x')));
+    expect(theme.brightness, Brightness.light);
+    expect(theme.typography.body.fontFamily, FreenoteTheme.fontFamily);
+  });
 }

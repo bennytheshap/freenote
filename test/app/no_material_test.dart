@@ -13,7 +13,8 @@ void main() {
     final hits = _libDartFiles().where((f) {
       final s = f.readAsStringSync();
       return s.contains('package:flutter/material.dart') ||
-          s.contains('package:material_ui/');
+          s.contains('package:flutter/src/material') ||
+          s.contains('package:material_ui');
     });
     expect(hits.map((f) => f.path), isEmpty);
   });

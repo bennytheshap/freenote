@@ -49,6 +49,21 @@ void main() {
     expect(c.shortcut(CommandId.toggleNotes, TargetPlatform.macOS), isNull);
   });
 
+  test('undo commits typed notes first and undoes them as one step', () {
+    final s = DocumentSession.untitled()..newSlide();
+    final app = AppState.forTest(s);
+    // The notes pane holds typed text; flushing commits it as one edit.
+    app.notes.pending = () {
+      s.newSlide();
+      app.notes.pending = null;
+    };
+    FreenoteCommands(app).run(CommandId.undo);
+    expect(app.notes.pending, isNull);
+    expect(s.presentation.slides, hasLength(2), reason: 'typed edit undone');
+    FreenoteCommands(app).run(CommandId.redo);
+    expect(s.presentation.slides, hasLength(3));
+  });
+
   test('undo label and enablement follow the session', () {
     final s = DocumentSession.untitled();
     final c = cmds(s);

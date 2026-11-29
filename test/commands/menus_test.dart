@@ -59,6 +59,27 @@ void main() {
         );
   });
 
+  testWidgets('About is the native item on macOS, disabled elsewhere', (
+    t,
+  ) async {
+    setPlatform(TargetPlatform.macOS);
+    final app = AppState.forTest(DocumentSession.untitled());
+    await t.pumpWidget(harness(app, TargetPlatform.macOS));
+    final bar = t.widget<PlatformMenuBar>(find.byType(PlatformMenuBar));
+    final appMenu = bar.menus.first as PlatformMenu;
+    final first = (appMenu.menus.first as PlatformMenuItemGroup).members.single;
+    expect(
+      first,
+      isA<PlatformProvidedMenuItem>().having(
+        (i) => i.type,
+        'type',
+        PlatformProvidedMenuItemType.about,
+      ),
+    );
+    // No About panel of our own: off where the platform gives none.
+    expect(FreenoteCommands(app).isEnabled(CommandId.about), isFalse);
+  });
+
   testWidgets('Cmd+Shift+N adds a slide on macOS', (t) async {
     setPlatform(TargetPlatform.macOS);
     final s = DocumentSession.untitled();

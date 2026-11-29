@@ -76,7 +76,6 @@ void main() {
     expect(commands.isEnabled(CommandId.save), isFalse);
     expect(commands.isEnabled(CommandId.newDocument), isFalse);
     expect(commands.isEnabled(CommandId.quit), isTrue);
-    expect(commands.isEnabled(CommandId.about), isTrue);
 
     await t.sendKeyEvent(LogicalKeyboardKey.backspace);
     await t.pump();

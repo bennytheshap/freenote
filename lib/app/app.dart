@@ -2,10 +2,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-// ThemeMode lives in the material library and macos_ui does not re-export it.
-// Import just the enum so the app never pulls in material.dart.
-// ignore: implementation_imports
-import 'package:flutter/src/material/app.dart' show ThemeMode;
 import 'package:macos_ui/macos_ui.dart';
 
 import '../commands/commands.dart';
@@ -34,8 +30,10 @@ class FreenoteApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = this.state;
     final app = MacosApp(
+      // Light only: with no themeMode MacosApp follows the system, so the
+      // dark slot gets the light theme too.
       theme: FreenoteTheme.light(),
-      themeMode: ThemeMode.light,
+      darkTheme: FreenoteTheme.light(),
       navigatorKey: navigatorKey,
       navigatorObservers: [?_modalObserver(state)],
       debugShowCheckedModeBanner: false,
