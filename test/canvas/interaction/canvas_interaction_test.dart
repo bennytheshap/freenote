@@ -91,8 +91,9 @@ void main() {
       var s = fixtureSession();
       await pumpCanvas(t, s);
       expect(t.widget<SlideView>(find.byType(SlideView)).scale, 0.5);
-      await dragObject(t, const Offset(150, 150), const Offset(40, 20));
-      expect(posOf(s, 'a'), const Offset(180, 140));
+      // (Away from every snap candidate: 80, 80 slide points.)
+      await dragObject(t, const Offset(150, 150), const Offset(40, 40));
+      expect(posOf(s, 'a'), const Offset(180, 180));
       expect(s.undo.undoLabel, 'Move');
 
       // 200%: in the scroll views, past the 40-pixel padding.
@@ -119,8 +120,8 @@ void main() {
   testWidgets('dragging works in a centred small zoom', (t) async {
     final s = fixtureSession();
     await pumpCanvas(t, s, zoom: const ZoomPercent(0.25));
-    await dragObject(t, const Offset(150, 150), const Offset(10, 10));
-    expect(posOf(s, 'a'), const Offset(140, 140));
+    await dragObject(t, const Offset(150, 150), const Offset(10, 0));
+    expect(posOf(s, 'a'), const Offset(140, 100));
   });
 
   testWidgets('click selects and empty click selects the slide', (t) async {

@@ -215,6 +215,21 @@ Guide _gapGuide(_Gap gap, bool horizontal, Rect moved) {
   );
 }
 
+/// The direction a resize [h] drags: `(-1, 0, 1)` for left/none/right on x
+/// and top/none/bottom on y.
+(int, int) handleSigns(Handle h) => (
+  switch (h) {
+    Handle.topLeft || Handle.left || Handle.bottomLeft => -1,
+    Handle.topRight || Handle.right || Handle.bottomRight => 1,
+    _ => 0,
+  },
+  switch (h) {
+    Handle.topLeft || Handle.top || Handle.topRight => -1,
+    Handle.bottomLeft || Handle.bottom || Handle.bottomRight => 1,
+    _ => 0,
+  },
+);
+
 bool _validInputs(Rect moving, Size slide, double threshold) =>
     _finite(moving) &&
     slide.width.isFinite &&
@@ -313,16 +328,7 @@ SnapResult snapResize(
   required double threshold,
 }) {
   if (!_validInputs(moving, slide, threshold)) return SnapResult.none;
-  final hx = switch (handle) {
-    Handle.topLeft || Handle.left || Handle.bottomLeft => -1,
-    Handle.topRight || Handle.right || Handle.bottomRight => 1,
-    _ => 0,
-  };
-  final hy = switch (handle) {
-    Handle.topLeft || Handle.top || Handle.topRight => -1,
-    Handle.bottomLeft || Handle.bottom || Handle.bottomRight => 1,
-    _ => 0,
-  };
+  final (hx, hy) = handleSigns(handle);
   final boxes = [
     for (final o in others)
       if (_finite(o)) o,

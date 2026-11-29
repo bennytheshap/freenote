@@ -199,8 +199,10 @@ void main() {
       c.pointerDown(const Offset(300, 200), none);
       expect(session.selection, objs({'a'}));
       expect(c.gesture, isA<ResizeGesture>());
-      c.pointerMove(const Offset(320, 220), none);
-      c.pointerUp(const Offset(320, 220), none);
+      // Command: no snapping to `ov`'s centre.
+      const cmd = Modifiers(command: true);
+      c.pointerMove(const Offset(320, 220), cmd);
+      c.pointerUp(const Offset(320, 220), cmd);
       expect(geoOf('a'), closeToGeo(geo(x: 100, y: 100, w: 220, h: 120)));
       expect(geoOf('ov'), geo(x: 290, y: 190, w: 50, h: 50));
     });

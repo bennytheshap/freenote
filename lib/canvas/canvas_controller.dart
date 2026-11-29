@@ -1,4 +1,4 @@
-import 'dart:ui' show Offset, Rect;
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -8,6 +8,7 @@ import '../document/object_commands.dart';
 import '../document/selection.dart';
 import 'geometry_math.dart';
 import 'selection_frame.dart';
+import 'snap_engine.dart';
 
 /// Modifier keys held during a pointer event. [command] is ⌘ on macOS and
 /// Ctrl elsewhere.
@@ -105,6 +106,8 @@ final class MoveGesture extends CanvasGesture {
 
   /// Alt was held when the drag started: pointer up duplicates instead.
   final bool duplicate;
+
+  /// The drag so far, snapped to guides unless snapping is off.
   final Offset delta;
 }
 
@@ -211,6 +214,8 @@ final class CanvasController extends ChangeNotifier {
 
   CanvasGesture _gesture = const IdleGesture();
   Map<core.ObjectId, core.Geometry> _preview = const {};
+  List<Guide> _guides = const [];
+  Offset? _pointerAt;
   FrameHandle? _hovered;
   bool _disposed = false;
 
@@ -223,6 +228,39 @@ final class CanvasController extends ChangeNotifier {
   /// An alt-drag previews the originals moving: on release they snap back
   /// and the copies appear at the dragged position.
   Map<core.ObjectId, core.Geometry> get preview => _preview;
+
+  /// The smart guides of the snap the current move or resize shows; empty
+  /// when nothing snaps (or command is held), and when no gesture runs.
+  List<Guide> get guides => _guides;
+
+  /// What the live measurement tooltip shows: `X: 120  Y: 80` (the
+  /// selection's top-left, points) while moving, `W: 300  H: 200` while
+  /// resizing, `45°` while rotating; null otherwise (and before a press
+  /// has become a drag). Not stored in the document.
+  String? get measurementLabel => switch (_gesture) {
+    MoveGesture g => _moveLabel(g),
+    ResizeGesture(:final current, :final moved) when moved => _pair(
+      'W',
+      current.size.width,
+      'H',
+      current.size.height,
+    ),
+    RotateGesture(:final current, :final moved) when moved =>
+      current.rotation.isFinite ? '${current.rotation.round()}°' : null,
+    _ => null,
+  };
+
+  /// The pointer's slide position for placing the measurement tooltip, or
+  /// null when there is no [measurementLabel].
+  Offset? get pointerSlidePoint => measurementLabel == null ? null : _pointerAt;
+
+  String? _moveLabel(MoveGesture g) {
+    final r = unionBounds([for (final o in g.movers) o.object.geometry]);
+    return _pair('X', r.left + g.delta.dx, 'Y', r.top + g.delta.dy);
+  }
+
+  static String? _pair(String a, double x, String b, double y) =>
+      x.isFinite && y.isFinite ? '$a: ${x.round()}  $b: ${y.round()}' : null;
 
   /// The marquee rectangle in slide space, or null.
   Rect? get marquee => switch (_gesture) {
@@ -342,6 +380,9 @@ final class CanvasController extends ChangeNotifier {
 
   void pointerMove(Offset slidePoint, Modifiers m) {
     if (_disposed || _stale()) return;
+    if (slidePoint.dx.isFinite && slidePoint.dy.isFinite) {
+      _pointerAt = slidePoint;
+    }
     switch (_gesture) {
       case IdleGesture() || InertGesture():
         return;
@@ -350,7 +391,7 @@ final class CanvasController extends ChangeNotifier {
         if ((slidePoint - g.start).distance < kDragThreshold / s) return;
         _startDrag(g, slidePoint, m);
       case MoveGesture g:
-        _moveTo(g, slidePoint);
+        _moveTo(g, slidePoint, m);
       case ResizeGesture g:
         _resizeTo(g, slidePoint, m);
       case RotateGesture g:
@@ -380,7 +421,7 @@ final class CanvasController extends ChangeNotifier {
         _reset(notify: false);
         if (collapseTo != null) _selectIds(slide, {collapseTo});
       case MoveGesture():
-        final d = slidePoint - g.start;
+        final d = _snapMove(g, slidePoint - g.start, m).$1;
         _reset();
         _commitMove(g, d);
       case MarqueeGesture():
@@ -388,7 +429,7 @@ final class CanvasController extends ChangeNotifier {
         _reset();
         _commitMarquee(g, rect);
       case ResizeGesture():
-        final box = _resizedBox(g, slidePoint, m) ?? g.current;
+        final box = _resizeSnapped(g, slidePoint, m)?.$1 ?? g.current;
         _reset();
         if (g.moved) _commitTransform(g.frame, box, 'Resize');
       case RotateGesture():
@@ -411,6 +452,8 @@ final class CanvasController extends ChangeNotifier {
     if (_disposed) return;
     _gesture = const IdleGesture();
     _preview = const {};
+    _guides = const [];
+    _pointerAt = null;
     _hovered = null;
     _disposed = true;
     super.dispose();
@@ -484,8 +527,9 @@ final class CanvasController extends ChangeNotifier {
 
   void _resizeTo(ResizeGesture g, Offset p, Modifiers m) {
     if (!_pastThreshold(g.moved, g.start, p)) return;
-    final box = _resizedBox(g, p, m);
-    if (box == null) return;
+    final r = _resizeSnapped(g, p, m);
+    if (r == null) return;
+    final box = r.$1;
     _transformTo(
       ResizeGesture(
         slide: g.slide,
@@ -496,6 +540,7 @@ final class CanvasController extends ChangeNotifier {
         current: box,
         moved: true,
       ),
+      guides: r.$2,
     );
   }
 
@@ -517,7 +562,7 @@ final class CanvasController extends ChangeNotifier {
 
   /// Shows [g] (a resize or rotate) in [preview]: every target and its
   /// descendants mapped to the gesture's current box.
-  void _transformTo(CanvasGesture g) {
+  void _transformTo(CanvasGesture g, {List<Guide> guides = const []}) {
     final (f, box) = switch (g) {
       ResizeGesture(:final frame, :final current) ||
       RotateGesture(:final frame, :final current) => (frame, current),
@@ -531,6 +576,7 @@ final class CanvasController extends ChangeNotifier {
     if (!preview.values.every(isFiniteGeometry)) return;
     _gesture = g;
     _preview = preview;
+    _guides = guides;
     notifyListeners();
   }
 
@@ -613,11 +659,14 @@ final class CanvasController extends ChangeNotifier {
         duplicate: m.alt,
       ),
       p,
+      m,
     );
   }
 
-  void _moveTo(MoveGesture g, Offset p) {
-    final d = p - g.start;
+  void _moveTo(MoveGesture g, Offset p, Modifiers m) {
+    if (!p.dx.isFinite || !p.dy.isFinite) return;
+    final (d, guides) = _snapMove(g, p - g.start, m);
+    _guides = guides;
     _gesture = MoveGesture(
       slide: g.slide,
       start: g.start,
@@ -632,6 +681,108 @@ final class CanvasController extends ChangeNotifier {
           if (x.object is! core.UnknownObject) x.id: x.object.geometry,
     };
     notifyListeners();
+  }
+
+  /// The snap radius in slide points: 6 screen pixels.
+  double get _threshold => 6 / _safeScale();
+
+  Size get _slideSize {
+    final z = session.presentation.slideSize;
+    return Size(z.width, z.height);
+  }
+
+  /// Rotated bounds of the visible, known, top-level objects of [slide]
+  /// other than those holding (or being) one of [excluded].
+  List<Rect> _otherBoxes(core.ObjectId slide, Set<core.ObjectId> excluded) {
+    final s = _slide(slide);
+    if (s == null) return const [];
+    return [
+      for (final o in s.contents)
+        if (o.isVisible &&
+            o.object is! core.UnknownObject &&
+            !core.flattenObjects([o]).any((x) => excluded.contains(x.id)))
+          rotatedBounds(o.object.geometry),
+    ];
+  }
+
+  /// [d] (the raw drag of [g]) snapped so the selection's union box aligns
+  /// with the slide and other objects; with its guides. Command held or a
+  /// non-finite input gives [d] unchanged.
+  (Offset, List<Guide>) _snapMove(MoveGesture g, Offset d, Modifiers m) {
+    if (m.command || !d.dx.isFinite || !d.dy.isFinite) return (d, const []);
+    final box = unionBounds([for (final o in g.movers) o.object.geometry])
+        .shift(d);
+    final r = snapMove(
+      box,
+      others: _otherBoxes(g.slide, {for (final o in g.movers) o.id}),
+      slide: _slideSize,
+      threshold: _threshold,
+    );
+    final snapped = d + r.delta;
+    if (!snapped.dx.isFinite || !snapped.dy.isFinite) return (d, const []);
+    return (snapped, r.guides);
+  }
+
+  /// [_resizedBox] with its dragged edges snapped. Skipped (the plain box
+  /// and no guides) while command, shift or alt is held, for a rotated
+  /// frame, and for an axis where snapping would shrink below
+  /// [kMinObjectSize].
+  (core.Geometry, List<Guide>)? _resizeSnapped(
+    ResizeGesture g,
+    Offset p,
+    Modifiers m,
+  ) {
+    final box = _resizedBox(g, p, m);
+    if (box == null) return null;
+    if (m.command ||
+        m.shift ||
+        m.alt ||
+        box.rotation % 360 != 0 ||
+        p == g.start) {
+      return (box, const []);
+    }
+    final rect = Rect.fromLTWH(
+      box.position.x,
+      box.position.y,
+      box.size.width,
+      box.size.height,
+    );
+    final r = snapResize(
+      rect,
+      g.handle,
+      others: _otherBoxes(g.slide, {for (final t in g.frame.targets) t.id}),
+      slide: _slideSize,
+      threshold: _threshold,
+    );
+    final (hx, hy) = handleSigns(g.handle);
+    var dx = r.delta.dx, dy = r.delta.dy;
+    if (box.size.width + hx * dx < kMinObjectSize) dx = 0;
+    if (box.size.height + hy * dy < kMinObjectSize) dy = 0;
+    if (dx == 0 && dy == 0) return (box, const []);
+    final out = core.Geometry(
+      position: (
+        x: box.position.x + (hx < 0 ? dx : 0),
+        y: box.position.y + (hy < 0 ? dy : 0),
+      ),
+      size: (
+        width: box.size.width + hx * dx,
+        height: box.size.height + hy * dy,
+      ),
+      rotation: box.rotation,
+      flipHorizontal: box.flipHorizontal,
+      flipVertical: box.flipVertical,
+      positionUnknown: box.positionUnknown,
+      sizeUnknown: box.sizeUnknown,
+      unknown: box.unknown,
+    );
+    if (!isFiniteGeometry(out)) return (box, const []);
+    return (
+      out,
+      [
+        for (final guide in r.guides)
+          if (guide.axis == GuideAxis.vertical ? dx != 0 : dy != 0) guide,
+      ],
+    );
   }
 
   /// Commits a move as one edit. A zero-size mover is repaired
@@ -674,6 +825,8 @@ final class CanvasController extends ChangeNotifier {
     final had = _gesture is! IdleGesture;
     _gesture = const IdleGesture();
     _preview = const {};
+    _guides = const [];
+    _pointerAt = null;
     if (notify && had) notifyListeners();
   }
 
