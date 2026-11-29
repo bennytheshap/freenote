@@ -1,16 +1,20 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
 
-void main() {
-  runApp(const MainApp());
-}
+import 'package:flutter/widgets.dart';
+import 'package:macos_ui/macos_ui.dart';
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+import 'app/app.dart';
 
-  @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
-    );
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isMacOS) {
+    await const MacosWindowUtilsConfig(
+      toolbarStyle: NSWindowToolbarStyle.unified,
+    ).apply();
   }
+  runApp(
+    const FreenoteApp(
+      home: MacosWindow(child: Center(child: Text('Freenote'))),
+    ),
+  );
 }

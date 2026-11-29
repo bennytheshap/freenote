@@ -12,12 +12,30 @@ workspace:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
+  macos_ui: ^2.2.2
+  file_selector: ^1.1.0
+  shared_preferences: ^2.5.6
+  path_provider: ^2.1.6
+  macos_secure_bookmarks: ^0.3.0
+  lucide_icons_flutter: ^4.0.5
+  path: ^1.9.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  integration_test:
+    sdk: flutter
 
 flutter:
-  uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter/Inter-Bold.ttf
+          weight: 700
