@@ -19,7 +19,8 @@ const alt = Modifiers(alt: true);
 /// `rot` (800,400 200x100 at 90 degrees, centre 900,450), group `gr` of
 /// `c1` (100,600 100x100) and `c2` (300,600 100x100) (box 100..400 x
 /// 600..700), locked `lk` (1000,100 100x100), unknown `un` (1200,100
-/// 100x100), and `ov` (290,190 50x50) lying over a's bottom-right corner.
+/// 100x100), `ov` (290,190 50x50) lying over a's bottom-right corner, a
+/// zero-height line `ln` (600,900 200x0) and a small `sm` (1500,900 10x10).
 core.Presentation fixture() => oneSlide([
   rect('a', geo(x: 100, y: 100, w: 200, h: 100)),
   rect('b', geo(x: 500, y: 100)),
@@ -31,6 +32,8 @@ core.Presentation fixture() => oneSlide([
   rect('lk', geo(x: 1000, y: 100), locked: true),
   unknownObject('un', geo(x: 1200, y: 100)),
   rect('ov', geo(x: 290, y: 190, w: 50, h: 50)),
+  rect('ln', geo(x: 600, y: 900, w: 200, h: 0)),
+  rect('sm', geo(x: 1500, y: 900, w: 10, h: 10)),
 ]);
 
 late DocumentSession session;
@@ -314,11 +317,13 @@ void main() {
         final rev = session.revision;
         c.pointerDown(const Offset(826, 450), none);
         expect(c.gesture, isA<RotateGesture>());
+        // Within the drag threshold nothing previews.
+        c.pointerMove(const Offset(826, 451), none);
+        expect(c.preview, isEmpty);
+        c.pointerMove(const Offset(826, 420), none);
+        expect(c.preview['rot']!.rotation, isNot(closeTo(90, 1e-3)));
         c.pointerMove(const Offset(826, 450), none);
         expect(c.preview['rot']!.rotation, closeTo(90, 1e-9));
-        c.pointerMove(const Offset(826, 451), none);
-        expect(c.preview['rot']!.rotation, closeTo(90, 3));
-        c.pointerMove(const Offset(826, 450), none);
         c.pointerUp(const Offset(826, 450), none);
         expect(session.revision, rev, reason: 'no change, no edit');
         expect(geoOf('rot').rotation, 90);
@@ -448,6 +453,70 @@ void main() {
       c.hover(const Offset(200, 150));
       expect(c.hoveredHandle, isNull);
       expect(notified, 3);
+    });
+  });
+
+  group('clicks and small objects', () {
+    test('a click on a handle of a zero-height line writes nothing', () {
+      session.select(objs({'ln'}));
+      final rev = session.revision;
+      final label = session.undo.undoLabel;
+      for (final p in const [
+        Offset(800, 900), // Right end.
+        Offset(700, 876), // Rotate handle.
+      ]) {
+        c.pointerDown(p, none);
+        expect(c.gesture, anyOf(isA<ResizeGesture>(), isA<RotateGesture>()));
+        c.pointerMove(p + const Offset(1, 1), none); // Under the threshold.
+        expect(c.preview, isEmpty);
+        c.pointerUp(p + const Offset(1, 1), none);
+      }
+      expect(session.revision, rev);
+      expect(session.undo.undoLabel, label);
+      expect(geoOf('ln'), geo(x: 600, y: 900, w: 200, h: 0));
+    });
+
+    test('a real drag on a zero-height line handle resizes it', () {
+      session.select(objs({'ln'}));
+      drag(const [Offset(800, 900), Offset(850, 900)]);
+      expect(session.undo.undoLabel, 'Resize');
+      expect(geoOf('ln').size.width, closeTo(250, 1e-9));
+      expect(geoOf('ln').size.height, kMinObjectSize);
+    });
+
+    test('pressing the middle of a thin line moves it', () {
+      session.select(objs({'ln'}));
+      drag(const [Offset(700, 900), Offset(700, 950)]);
+      expect(session.undo.undoLabel, 'Move');
+      expect(geoOf('ln').position.x, 600);
+      expect(geoOf('ln').position.y, 950);
+    });
+
+    test('pressing the centre of a small selected object moves it', () {
+      session.select(objs({'sm'}));
+      c.pointerDown(const Offset(1505, 905), none);
+      expect(c.gesture, isA<PendingGesture>());
+      c.pointerMove(const Offset(1555, 905), none);
+      c.pointerUp(const Offset(1555, 905), none);
+      expect(session.undo.undoLabel, 'Move');
+      expect(geoOf('sm'), geo(x: 1550, y: 900, w: 10, h: 10));
+    });
+
+    test('a press just outside a small body near a handle resizes', () {
+      session.select(objs({'sm'}));
+      // 7 px right of the right edge: inside the 8 px disc, off the body.
+      c.pointerDown(const Offset(1517, 905), none);
+      expect(c.gesture, isA<ResizeGesture>());
+      c.pointerMove(const Offset(1527, 905), none);
+      c.pointerUp(const Offset(1527, 905), none);
+      expect(session.undo.undoLabel, 'Resize');
+      expect(geoOf('sm'), closeToGeo(geo(x: 1500, y: 900, w: 20, h: 10)));
+      // On the body a corner grabs only within its drawn 7 px square.
+      expect(
+        c.handleAt(const Offset(1502, 901)),
+        const ResizeHandle(Handle.topLeft),
+      );
+      expect(c.handleAt(const Offset(1510, 905)), isNull);
     });
   });
 }

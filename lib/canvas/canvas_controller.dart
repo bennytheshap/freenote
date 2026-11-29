@@ -145,6 +145,7 @@ final class ResizeGesture extends CanvasGesture {
     required this.handle,
     required this.frame,
     required this.current,
+    this.moved = false,
   });
 
   final core.ObjectId slide;
@@ -157,6 +158,10 @@ final class ResizeGesture extends CanvasGesture {
 
   /// The frame box as dragged so far.
   final core.Geometry current;
+
+  /// The pointer has travelled past [kDragThreshold]; until then the press
+  /// is a click and pointer up writes nothing.
+  final bool moved;
 }
 
 /// Dragging the rotate handle of the selection [frame].
@@ -167,6 +172,7 @@ final class RotateGesture extends CanvasGesture {
     required this.revision,
     required this.frame,
     required this.current,
+    this.moved = false,
   });
 
   final core.ObjectId slide;
@@ -178,6 +184,10 @@ final class RotateGesture extends CanvasGesture {
 
   /// The frame box as rotated so far.
   final core.Geometry current;
+
+  /// The pointer has travelled past [kDragThreshold]; until then the press
+  /// is a click and pointer up writes nothing.
+  final bool moved;
 }
 
 // --------------------------------------------------------------- controller
@@ -252,8 +262,17 @@ final class CanvasController extends ChangeNotifier {
   FrameHandle? handleAt(Offset slidePoint) {
     final f = handleFrame;
     if (f == null) return null;
-    return handleAtPoint(f.box, slidePoint, _safeScale());
+    return _handleOf(f, slidePoint);
   }
+
+  /// [handleAtPoint] on [f], with the targets' boxes as the body (inside
+  /// it only a handle's drawn square grabs it).
+  FrameHandle? _handleOf(SelectionFrame f, Offset p) => handleAtPoint(
+    f.box,
+    p,
+    scale: _safeScale(),
+    bodies: [for (final t in f.targets) t.object.geometry],
+  );
 
   /// Records the handle under a hovering (buttonless) pointer at
   /// [slidePoint] in [hoveredHandle].
@@ -371,11 +390,11 @@ final class CanvasController extends ChangeNotifier {
       case ResizeGesture():
         final box = _resizedBox(g, slidePoint, m) ?? g.current;
         _reset();
-        _commitTransform(g.frame, box, 'Resize');
+        if (g.moved) _commitTransform(g.frame, box, 'Resize');
       case RotateGesture():
         final box = _rotatedBox(g.frame, slidePoint, m) ?? g.current;
         _reset();
-        _commitTransform(g.frame, box, 'Rotate');
+        if (g.moved) _commitTransform(g.frame, box, 'Rotate');
     }
   }
 
@@ -404,7 +423,7 @@ final class CanvasController extends ChangeNotifier {
   bool _startHandleGesture(core.ObjectId slide, Offset p, int revision) {
     final f = handleFrame;
     if (f == null || f.slide != slide) return false;
-    final h = handleAtPoint(f.box, p, _safeScale());
+    final h = _handleOf(f, p);
     switch (h) {
       case null:
         return false;
@@ -431,9 +450,11 @@ final class CanvasController extends ChangeNotifier {
   }
 
   /// The frame box after dragging [g]'s handle to [p], or null for a
-  /// non-finite pointer or result. Modifiers are read on every move.
+  /// non-finite pointer or result. Modifiers are read on every move. No
+  /// movement gives the start box itself (no minimum-size clamp).
   core.Geometry? _resizedBox(ResizeGesture g, Offset p, Modifiers m) {
     if (!p.dx.isFinite || !p.dy.isFinite) return null;
+    if (p == g.start) return g.frame.box;
     final box = resizeByHandle(
       g.frame.box,
       g.handle,
@@ -456,7 +477,13 @@ final class CanvasController extends ChangeNotifier {
     return _withRotation(f.box, angle);
   }
 
+  /// Whether [p] is past the drag threshold from [start] (once [moved],
+  /// always).
+  bool _pastThreshold(bool moved, Offset start, Offset p) =>
+      moved || (p - start).distance >= kDragThreshold / _safeScale();
+
   void _resizeTo(ResizeGesture g, Offset p, Modifiers m) {
+    if (!_pastThreshold(g.moved, g.start, p)) return;
     final box = _resizedBox(g, p, m);
     if (box == null) return;
     _transformTo(
@@ -467,11 +494,13 @@ final class CanvasController extends ChangeNotifier {
         handle: g.handle,
         frame: g.frame,
         current: box,
+        moved: true,
       ),
     );
   }
 
   void _rotateTo(RotateGesture g, Offset p, Modifiers m) {
+    if (!_pastThreshold(g.moved, g.start, p)) return;
     final box = _rotatedBox(g.frame, p, m);
     if (box == null) return;
     _transformTo(
@@ -481,6 +510,7 @@ final class CanvasController extends ChangeNotifier {
         revision: g.revision,
         frame: g.frame,
         current: box,
+        moved: true,
       ),
     );
   }
@@ -538,6 +568,8 @@ final class CanvasController extends ChangeNotifier {
   /// [label]; nothing when no target changes. Descendants of groups are
   /// mapped by [ObjectCommands.setGeometry].
   void _commitTransform(SelectionFrame f, core.Geometry box, String label) {
+    // An unchanged frame writes nothing, not even a size repair.
+    if (_sameGeometry(box, f.box)) return;
     final finals = <core.ObjectId, core.Geometry>{};
     var changed = false;
     for (final MapEntry(key: t, value: next) in _targetsFor(f, box).entries) {

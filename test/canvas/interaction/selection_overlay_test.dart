@@ -264,4 +264,65 @@ void main() {
     await g.up();
     await t.pump();
   });
+
+  testWidgets('the outset leaves the visible slide where it was', (t) async {
+    final s = fixtureSession();
+    await pumpCanvas(t, s);
+    // Fit at 0.5 in 1040x700: a 960x540 slide centred.
+    expect(t.getTopLeft(find.byType(SlideView)), const Offset(40, 80));
+    expect(t.getSize(find.byType(SlideView)), const Size(960, 540));
+  });
+
+  testWidgets('rotate handle above an object at the slide top is grabbable', (
+    t,
+  ) async {
+    final s = sessionWith(
+      oneSlide([rect('top', geo(x: 500, y: 0, w: 200, h: 100))]),
+    );
+    await pumpCanvas(t, s);
+    await select(t, s, {'top'});
+    // 24 screen px above the top edge: 48 slide units above the slide.
+    final handle = screenOf(t, const Offset(600, -48));
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: handle);
+    await t.pump();
+    expect(cursor(), SystemMouseCursors.grab);
+    await mouse.removePointer();
+    final g = await press(t, handle);
+    await g.moveTo(screenOf(t, const Offset(500, 50)));
+    await t.pump();
+    await g.up();
+    await t.pump();
+    expect(s.undo.undoLabel, 'Rotate');
+    expect(geoOf(s, 'top').rotation, closeTo(90, 1e-9));
+  });
+
+  testWidgets('edge handle of a full-bleed object is grabbable off the slide', (
+    t,
+  ) async {
+    final s = sessionWith(
+      oneSlide([rect('bg', geo(x: 0, y: 0, w: 1920, h: 1080))]),
+    );
+    await pumpCanvas(t, s);
+    await select(t, s, {'bg'});
+    final g = await press(
+      t,
+      screenOf(t, const Offset(1920, 540)) + const Offset(5, 0),
+    );
+    await g.moveBy(const Offset(-20, 0));
+    await t.pump();
+    await g.up();
+    await t.pump();
+    expect(s.undo.undoLabel, 'Resize');
+    expectGeo(geoOf(s, 'bg'), geo(x: 0, y: 0, w: 1880, h: 1080));
+    // A press in the outset away from any handle is an empty-canvas press.
+    await t.pump(const Duration(milliseconds: 400));
+    final e = await press(
+      t,
+      screenOf(t, const Offset(960, 1080)) + const Offset(0, 20),
+    );
+    await e.up();
+    await t.pump();
+    expect(s.selection, SlideSelection(['s1']));
+  });
 }

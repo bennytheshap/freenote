@@ -19,12 +19,19 @@ import 'click_counter.dart';
 import '../selection_frame.dart';
 import 'selection_overlay.dart';
 
+/// Screen pixels the interactive area reaches past each slide edge, so
+/// handles hanging off the slide can be grabbed. Matches the viewport's
+/// margin around the slide.
+const kCanvasOutset = 40.0;
+
 /// The interactive canvas: [slide] painted at [scale] with pointer
 /// selection, dragging, marquee, resize and rotate handles (a
 /// [CanvasController]), keyboard nudge and the [CanvasSelectionOverlay].
 ///
-/// It must wrap exactly the slide-sized box, so a pointer's local position
-/// divided by [scale] is slide space. The gesture is cancelled (nothing
+/// It is the slide-sized box plus [kCanvasOutset] screen pixels on every
+/// side (pointer input there reaches handles off the slide; a press there
+/// that hits no handle is an empty-canvas press); the slide, painted with
+/// [decoration], sits at (outset, outset). The gesture is cancelled (nothing
 /// written) on Esc, pointer cancel, a modal opening, a session swap and
 /// disposal.
 class CanvasInteraction extends StatefulWidget {
@@ -36,6 +43,7 @@ class CanvasInteraction extends StatefulWidget {
     required this.scale,
     this.media,
     this.images,
+    this.decoration,
   });
 
   final DocumentSession session;
@@ -44,6 +52,9 @@ class CanvasInteraction extends StatefulWidget {
   final double scale;
   final MediaLookup? media;
   final MediaImages? images;
+
+  /// Painted around the slide itself (not the outset), e.g. its shadow.
+  final Decoration? decoration;
 
   @override
   State<CanvasInteraction> createState() => _CanvasInteractionState();
@@ -118,7 +129,8 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
 
   // ----------------------------------------------------------------- input
 
-  Offset _slidePoint(Offset local) => local / widget.scale;
+  Offset _slidePoint(Offset local) =>
+      (local - const Offset(kCanvasOutset, kCanvasOutset)) / widget.scale;
 
   static Modifiers _modifiers() {
     final k = HardwareKeyboard.instance;
@@ -261,41 +273,47 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
           onPointerMove: _onMove,
           onPointerUp: _onUp,
           onPointerCancel: _onCancel,
-          child: Stack(
-            // Handles and the lock badge may reach past the slide's edge.
-            clipBehavior: Clip.none,
-            children: [
-              // Only the slide rebuilds as the preview changes.
-              ListenableBuilder(
-                listenable: _controller,
-                builder: (context, _) => SlideView(
-                  slide: widget.slide,
-                  slideSize: widget.slideSize,
-                  scale: scale,
-                  media: widget.media,
-                  images: widget.images,
-                  overrides: _controller.preview,
-                ),
-              ),
-              Positioned.fill(
-                child: CanvasSelectionOverlay(
-                  controller: _controller,
-                  session: widget.session,
-                  slide: widget.slide.id,
-                  scale: scale,
-                ),
-              ),
-              Positioned.fill(
-                child: IgnorePointer(
+          child: Padding(
+            padding: const EdgeInsets.all(kCanvasOutset),
+            child: Stack(
+              // Handles and the lock badge may reach past the slide's edge.
+              clipBehavior: Clip.none,
+              children: [
+                DecoratedBox(
+                  decoration: widget.decoration ?? const BoxDecoration(),
+                  // Only the slide rebuilds as the preview changes.
                   child: ListenableBuilder(
                     listenable: _controller,
-                    builder: (context, _) => CustomPaint(
-                      painter: MarqueePainter(_controller.marquee, scale),
+                    builder: (context, _) => SlideView(
+                      slide: widget.slide,
+                      slideSize: widget.slideSize,
+                      scale: scale,
+                      media: widget.media,
+                      images: widget.images,
+                      overrides: _controller.preview,
                     ),
                   ),
                 ),
-              ),
-            ],
+                Positioned.fill(
+                  child: CanvasSelectionOverlay(
+                    controller: _controller,
+                    session: widget.session,
+                    slide: widget.slide.id,
+                    scale: scale,
+                  ),
+                ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ListenableBuilder(
+                      listenable: _controller,
+                      builder: (context, _) => CustomPaint(
+                        painter: MarqueePainter(_controller.marquee, scale),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

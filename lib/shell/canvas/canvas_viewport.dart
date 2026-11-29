@@ -71,18 +71,18 @@ class CanvasViewport extends StatelessWidget {
             ZoomFit() => fitScale(size, viewport),
             ZoomPercent(:final scale) => scale,
           };
-          final view = DecoratedBox(
+          // The canvas reaches kCanvasOutset past the slide on every side
+          // (grabbable handles); the visible layout is unchanged.
+          final view = CanvasInteraction(
+            key: _canvasKeys[app] ??= GlobalKey(),
+            session: session!,
+            slide: slide,
+            slideSize: size,
+            scale: scale,
+            media: (id) => session.media[id],
+            images: app.images,
             decoration: const BoxDecoration(
               boxShadow: [BoxShadow(color: Color(0x33000000), spreadRadius: 1)],
-            ),
-            child: CanvasInteraction(
-              key: _canvasKeys[app] ??= GlobalKey(),
-              session: session!,
-              slide: slide,
-              slideSize: size,
-              scale: scale,
-              media: (id) => session.media[id],
-              images: app.images,
             ),
           );
           if (zoom is ZoomFit) return Center(child: view);
@@ -96,7 +96,7 @@ class CanvasViewport extends StatelessWidget {
                 ),
                 child: Center(
                   child: Padding(
-                    padding: const EdgeInsets.all(_kPadding),
+                    padding: const EdgeInsets.all(_kPadding - kCanvasOutset),
                     child: view,
                   ),
                 ),

@@ -173,7 +173,8 @@ Offset _rotate(Offset d, double degrees) {
 /// The nine handles of [frame] at [scale]: the eight resize handles on the
 /// corners and edge midpoints (rotated with the frame), then the rotate
 /// handle [kRotateHandleDistance] screen pixels beyond the top centre along
-/// the frame's up direction. Sizes are constant in screen pixels.
+/// the frame's up direction. Sizes are constant in screen pixels. Flips
+/// are ignored: "up" is always the frame's unflipped top.
 List<HandleSpec> handleSpecsFor(core.Geometry frame, double scale) {
   final s = scale.isFinite && scale > 0 ? scale : 1.0;
   final cs = objectCorners(frame);
@@ -204,22 +205,51 @@ List<HandleSpec> handleSpecsFor(core.Geometry frame, double scale) {
 
 /// The handle of [frame] within [kHandleHitRadius] screen pixels of
 /// [slidePoint] at [scale] (the nearest when several are), or null.
+///
+/// Inside one of [bodies] (the selected objects' boxes) a press grabs a
+/// handle only within its drawn square (or circle), so small objects and
+/// thin lines can still be pressed to move them; there the edge handles of
+/// an axis shorter than two handles on screen are skipped too (they sit
+/// on the body's middle).
 FrameHandle? handleAtPoint(
   core.Geometry frame,
-  Offset slidePoint,
-  double scale,
-) {
+  Offset slidePoint, {
+  required double scale,
+  List<core.Geometry> bodies = const [],
+}) {
   if (!slidePoint.dx.isFinite || !slidePoint.dy.isFinite) return null;
   final s = scale.isFinite && scale > 0 ? scale : 1.0;
+  final inBody = bodies.any(
+    (b) => isFiniteGeometry(b) && hitObject(b, slidePoint),
+  );
+  final short = 2 * kHandleSize / s;
   final radius = kHandleHitRadius / s;
   FrameHandle? best;
   var bestD = double.infinity;
   for (final h in handleSpecsFor(frame, s)) {
-    final d = (h.center - slidePoint).distance;
-    if (d <= radius && d < bestD) {
-      best = h.handle;
-      bestD = d;
+    final v = slidePoint - h.center;
+    final d = v.distance;
+    if (d > radius || d >= bestD) continue;
+    if (inBody) {
+      switch (h.handle) {
+        case RotateHandle():
+          if (d > h.size / 2) continue;
+        case ResizeHandle(handle: final which):
+          final skip = switch (which) {
+            Handle.top || Handle.bottom => frame.size.height < short,
+            Handle.left || Handle.right => frame.size.width < short,
+            _ => false,
+          };
+          final local = _rotate(v, -h.rotation);
+          if (skip ||
+              local.dx.abs() > h.size / 2 ||
+              local.dy.abs() > h.size / 2) {
+            continue;
+          }
+      }
     }
+    best = h.handle;
+    bestD = d;
   }
   return best;
 }
