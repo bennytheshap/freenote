@@ -125,6 +125,27 @@ final class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  ({ObjectId object, bool selectAll})? _textEditRequest;
+
+  /// Asks the canvas to open the text editor on [object] (e.g. a text box
+  /// just inserted, with [selectAll] so typing replaces its placeholder).
+  /// The canvas showing the object's slide takes it with
+  /// [takeTextEditRequest].
+  void requestTextEdit(ObjectId object, {bool selectAll = false}) {
+    _textEditRequest = (object: object, selectAll: selectAll);
+    notifyListeners();
+  }
+
+  /// The pending [requestTextEdit], cleared.
+  ({ObjectId object, bool selectAll})? takeTextEditRequest() {
+    final r = _textEditRequest;
+    _textEditRequest = null;
+    return r;
+  }
+
+  /// The pending [requestTextEdit] without clearing it.
+  ObjectId? get pendingTextEdit => _textEditRequest?.object;
+
   bool _canvasFocused = false;
 
   /// Whether the slide canvas holds keyboard focus. Select All, Copy, Cut

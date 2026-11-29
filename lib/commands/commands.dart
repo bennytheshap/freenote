@@ -99,19 +99,22 @@ final class FreenoteCommands {
       CommandId.duplicateSlide =>
         s != null &&
             (s.selection is ObjectSelection
-                ? s.hasObjectSelection
+                ? !_typing && s.hasObjectSelection
                 : s.canDuplicateSlides),
       CommandId.skipSlide => s != null && s.selection is SlideSelection,
       CommandId.zoomIn => s != null && _zoomStep(up: true) != null,
       CommandId.zoomOut => s != null && _zoomStep(up: false) != null,
       CommandId.insertText || CommandId.insertImage => app.canInsertObjects,
-      CommandId.group => s?.canGroup ?? false,
-      CommandId.ungroup => s?.canUngroup ?? false,
-      CommandId.lock || CommandId.unlock => s?.hasObjectSelection ?? false,
+      // Object commands stand down while the user types (a canvas text
+      // editor or any other text field has focus).
+      CommandId.group => !_typing && (s?.canGroup ?? false),
+      CommandId.ungroup => !_typing && (s?.canUngroup ?? false),
+      CommandId.lock ||
+      CommandId.unlock => !_typing && (s?.hasObjectSelection ?? false),
       CommandId.bringToFront ||
       CommandId.bringForward ||
       CommandId.sendBackward ||
-      CommandId.sendToBack => s?.canReorder ?? false,
+      CommandId.sendToBack => !_typing && (s?.canReorder ?? false),
       CommandId.bold || CommandId.italic || CommandId.underline =>
         s != null && (app.textEdit != null || s.hasObjectSelection),
     };
@@ -228,7 +231,8 @@ final class FreenoteCommands {
       case CommandId.quit:
         ServicesBinding.instance.exitApplication(AppExitType.cancelable);
       case CommandId.insertText:
-        s!.insertTextbox();
+        // Straight into editing, the placeholder selected.
+        app.requestTextEdit(s!.insertTextbox(), selectAll: true);
       case CommandId.insertImage:
         app.insertImageFromPicker();
       case CommandId.group:
@@ -485,10 +489,19 @@ final class FreenoteCommands {
       app.session?.selection is SlideSelection &&
       !_editingText;
 
+  /// A canvas text editor is open or a text field has focus.
+  bool get _typing => app.textEdit != null || _editingText;
+
   bool get _editingText {
     final context = primaryFocus?.context;
-    return context != null &&
-        context.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (context == null) return false;
+    try {
+      return context.findAncestorWidgetOfExactType<EditableText>() != null;
+    } on FlutterError {
+      // The focused element is being deactivated (menus asking isEnabled
+      // mid-rebuild): it is no text field anyone is typing in.
+      return false;
+    }
   }
 
   /// Sends [intent] to the focused widget; false if nothing there handles it.
