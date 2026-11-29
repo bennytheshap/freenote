@@ -9,9 +9,11 @@ import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/mac_atomic_writer.dart';
 import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/main.dart' as app_main;
+import 'package:freenote/shell/plain_shell.dart';
 import 'package:freenote/shell/toolbar.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -40,18 +42,24 @@ Future<AppState> launch(
   return state;
 }
 
-/// Presses [key] with Cmd (and optionally Shift) held, through the real key
-/// event path, so the app's Shortcuts map dispatches it.
+/// Presses [key] with Cmd on macOS or Ctrl elsewhere (and optionally Shift),
+/// through the real key event path, so the app's Shortcuts map dispatches it.
 Future<void> chord(
   WidgetTester t,
   LogicalKeyboardKey key, {
   bool shift = false,
+  bool alt = false,
 }) async {
-  await t.sendKeyDownEvent(LogicalKeyboardKey.meta);
+  final primary = Platform.isMacOS
+      ? LogicalKeyboardKey.meta
+      : LogicalKeyboardKey.control;
+  await t.sendKeyDownEvent(primary);
   if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
+  if (alt) await t.sendKeyDownEvent(LogicalKeyboardKey.alt);
   await t.sendKeyEvent(key);
+  if (alt) await t.sendKeyUpEvent(LogicalKeyboardKey.alt);
   if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
-  await t.sendKeyUpEvent(LogicalKeyboardKey.meta);
+  await t.sendKeyUpEvent(primary);
   await t.pump(const Duration(milliseconds: 200));
 }
 
@@ -73,13 +81,13 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     tmp = Directory.systemTemp.createTempSync('freenote_flow');
-    support = Directory('${tmp.path}/support')..createSync();
+    support = Directory(p.join(tmp.path, 'support'))..createSync();
     dialogs = FakeFileDialogs();
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
   testWidgets('new → edit → save → close → reopen from recents', (t) async {
-    final file = '${tmp.path}/Talk.freenote';
+    final file = p.join(tmp.path, 'Talk.freenote');
     dialogs.saveAnswers.add(file);
     final state = await launch(t, support: support, dialogs: dialogs);
 
@@ -142,7 +150,7 @@ void main() {
     await chord(t, LogicalKeyboardKey.keyN, shift: true);
     expect(first.session!.presentation.slides, hasLength(2));
     // Let the autosaver write the recovery file.
-    final recovery = Directory('${support.path}/Autosave');
+    final recovery = Directory(p.join(support.path, 'Autosave'));
     await waitFor(
       t,
       () =>
@@ -157,7 +165,10 @@ void main() {
     expect(second.session, isNotNull);
     expect(second.session!.presentation.slides, hasLength(2));
     expect(FreenoteToolBar.titleFor(second), 'Untitled — Edited');
-    expect(find.byType(MacosWindow), findsWidgets);
+    expect(
+      Platform.isMacOS ? find.byType(MacosWindow) : find.byType(PlainToolbar),
+      findsWidgets,
+    );
     second.dispose();
   });
 
@@ -168,19 +179,19 @@ void main() {
     final writer = MacAtomicWriter(
       fallback: (_, _) => throw StateError('native writer not registered'),
     );
-    final path = '${tmp.path}/w.freenote';
+    final path = p.join(tmp.path, 'w.freenote');
     await writer.write(path, Uint8List.fromList([1, 2, 3]));
     expect(File(path).readAsBytesSync(), [1, 2, 3]);
     await writer.write(path, Uint8List.fromList([4, 5]));
     expect(File(path).readAsBytesSync(), [4, 5]);
     // Nothing is left beside the file.
-    expect(tmp.listSync().map((e) => e.path.split('/').last).toSet(), {
+    expect(tmp.listSync().map((e) => p.basename(e.path)).toSet(), {
       'support',
       'w.freenote',
     });
     await expectLater(
-      writer.write('${tmp.path}/missing/w.freenote', Uint8List(1)),
+      writer.write(p.join(tmp.path, 'missing', 'w.freenote'), Uint8List(1)),
       throwsA(isA<FileSystemException>()),
     );
-  });
+  }, skip: !Platform.isMacOS);
 }

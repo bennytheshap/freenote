@@ -47,6 +47,12 @@ The app is sandboxed (`com.apple.security.app-sandbox`, user-selected files
 read/write, app-scoped bookmarks). The release build has no network
 entitlement. The bundle id is `org.getdown.freenote`.
 
+## Platforms
+
+- **macOS** is the reference platform (native `PlatformMenuBar`, `MacosWindow` shell, App Sandbox, security-scoped bookmarks, native atomic file writer).
+- **Windows and Linux** use the cross-platform `PlainShell` (in-window menu bar, plain resizable navigator/toolbar/inspector layout without native macOS plugins) and are configured to build and test in GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Not yet hand-tested on Windows or Linux:** real desktop UI rendering, native file picker / file drop integration (`file_selector`, `desktop_drop`), font metrics, and keyboard shortcut ergonomics (e.g., `Ctrl+Alt` chords on EU/Linux layouts). The first CI run on Windows/Linux runners is expected to validate native CMake/GTK/Win32 plugin compilation and catch any remaining platform-specific test assumptions.
+
 ## Docs
 
 Design specs are in [docs/superpowers/specs](docs/superpowers/specs) and

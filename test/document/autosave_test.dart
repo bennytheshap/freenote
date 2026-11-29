@@ -9,6 +9,7 @@ import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/save_queue.dart';
 import 'package:freenote/document/selection.dart';
 import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/fakes.dart';
 
@@ -484,7 +485,7 @@ void main() {
     }
 
     test('pathFor uses <sessionId>.freenote', () {
-      expect(recovery.pathFor('abc'), '${recoveryDir.path}/abc.freenote');
+      expect(recovery.pathFor('abc'), p.join(recoveryDir.path, 'abc.freenote'));
     });
 
     test('pending is empty when the directory does not exist', () async {
@@ -496,9 +497,9 @@ void main() {
       await put('old', t);
       await put('new', t.add(const Duration(hours: 2)));
       await put('mid', t.add(const Duration(hours: 1)));
-      File('${recoveryDir.path}/notes.txt').writeAsStringSync('x');
+      File(p.join(recoveryDir.path, 'notes.txt')).writeAsStringSync('x');
       final names = [
-        for (final f in await recovery.pending()) f.uri.pathSegments.last,
+        for (final f in await recovery.pending()) p.basename(f.path),
       ];
       expect(names, ['new.freenote', 'mid.freenote', 'old.freenote']);
     });
@@ -512,29 +513,36 @@ void main() {
 
     test('discard swallows a delete that fails', () async {
       // A directory where the file should be: delete fails, not "not found".
-      Directory('${recovery.pathFor('x')}/inner').createSync(recursive: true);
+      Directory(p.join(recovery.pathFor('x'), 'inner'))
+          .createSync(recursive: true);
       await recovery.discard('x');
     });
 
-    test('restore yields nothing, not an error, when the folder is '
-        'unreadable', () async {
-      await put('a', DateTime(2026));
-      Process.runSync('chmod', ['000', recoveryDir.path]);
-      addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
-      expect(await recoverSession(recovery, DocumentIo()), isNull);
-    });
+    test(
+      'restore yields nothing, not an error, when the folder is unreadable',
+      () async {
+        await put('a', DateTime(2026));
+        Process.runSync('chmod', ['000', recoveryDir.path]);
+        addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
+        expect(await recoverSession(recovery, DocumentIo()), isNull);
+      },
+      skip: Platform.isWindows ? 'POSIX permissions' : false,
+    );
 
-    test('restore still opens the newest when an older one cannot be '
-        'deleted', () async {
-      final t = DateTime(2026, 1, 1);
-      await put('old', t);
-      await put('new', t.add(const Duration(hours: 1)));
-      // A read-only folder: listing works, deleting the older file fails.
-      Process.runSync('chmod', ['555', recoveryDir.path]);
-      addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
-      final s = await recoverSession(recovery, DocumentIo());
-      expect(s!.sessionId, 'new');
-    });
+    test(
+      'restore still opens the newest when an older one cannot be deleted',
+      () async {
+        final t = DateTime(2026, 1, 1);
+        await put('old', t);
+        await put('new', t.add(const Duration(hours: 1)));
+        // A read-only folder: listing works, deleting the older file fails.
+        Process.runSync('chmod', ['555', recoveryDir.path]);
+        addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
+        final s = await recoverSession(recovery, DocumentIo());
+        expect(s!.sessionId, 'new');
+      },
+      skip: Platform.isWindows ? 'POSIX permissions' : false,
+    );
 
     test('restore opens the newest as dirty untitled, deletes older', () async {
       final t = DateTime(2026, 1, 1);
