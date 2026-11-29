@@ -125,10 +125,13 @@ SlideObject _object(DocStore store, NodeView node) {
   final (size, sizeUnknown) =
       r.read(Prop.size, size2WithUnknownFromJson) ??
       ((width: 0.0, height: 0.0), const <String, Object?>{});
+  final flip = r.read(Prop.flip, flipFromJson);
   final geometry = Geometry(
     position: position,
     size: size,
     rotation: r.read(Prop.rotation, parseDouble) ?? 0,
+    flipHorizontal: flip?.horizontal ?? false,
+    flipVertical: flip?.vertical ?? false,
     positionUnknown: positionUnknown,
     sizeUnknown: sizeUnknown,
     unknown: r.read(Prop.geometryExt, parseMap) ?? const {},
@@ -142,6 +145,7 @@ SlideObject _object(DocStore store, NodeView node) {
       final text = r.read(Prop.text, Text.fromJson) ?? Text(const []);
       final fill = r.read(Prop.fill, Fill.fromJson);
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
+      final autoGrow = r.read(Prop.autoGrow, parseBool) ?? true;
       object = Textbox(
         geometry: geometry,
         opacity: opacity,
@@ -149,6 +153,7 @@ SlideObject _object(DocStore store, NodeView node) {
         text: text,
         fill: fill,
         stroke: stroke,
+        autoGrow: autoGrow,
         unknown: _unknown(r),
       );
     case NodeType.shape:
@@ -181,6 +186,7 @@ SlideObject _object(DocStore store, NodeView node) {
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
       final shadow = r.read(Prop.shadow, Shadow.fromJson);
       final description = r.read(Prop.description, parseString);
+      final crop = r.read(Prop.crop, CropRect.fromJson) ?? CropRect.full;
       object = ImageObject(
         geometry: geometry,
         opacity: opacity,
@@ -190,6 +196,7 @@ SlideObject _object(DocStore store, NodeView node) {
         stroke: stroke,
         shadow: shadow,
         description: description,
+        crop: crop,
         unknown: _unknown(r),
       );
     case NodeType.group:

@@ -557,6 +557,8 @@ final class Geometry {
     required this.position,
     required this.size,
     this.rotation = 0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
     Map<String, Object?> positionUnknown = const {},
     Map<String, Object?> sizeUnknown = const {},
     Map<String, Object?> unknown = const {},
@@ -575,6 +577,8 @@ final class Geometry {
       position: position,
       size: size,
       rotation: r.read('rotation', parseDouble) ?? 0,
+      flipHorizontal: r.read('flip_horizontal', parseBool) ?? false,
+      flipVertical: r.read('flip_vertical', parseBool) ?? false,
       positionUnknown: positionUnknown,
       sizeUnknown: sizeUnknown,
       unknown: r.unknown,
@@ -584,6 +588,12 @@ final class Geometry {
   final Vec2 position;
   final Size2 size;
   final double rotation;
+
+  /// Mirrored left-right / top-bottom (about the object's centre, before
+  /// rotation). JSON `flip_horizontal` / `flip_vertical`, omitted when false.
+  /// In the store both live in one `flip` register, separate from
+  /// position, size and rotation, so a concurrent move and flip both apply.
+  final bool flipHorizontal, flipVertical;
 
   /// Keys inside `position` other than `x` and `y`.
   final Map<String, Object?> positionUnknown;
@@ -596,6 +606,8 @@ final class Geometry {
     'position': vec2WithUnknownToJson(position, positionUnknown),
     'size': size2WithUnknownToJson(size, sizeUnknown),
     'rotation': rotation,
+    if (flipHorizontal) 'flip_horizontal': true,
+    if (flipVertical) 'flip_vertical': true,
     ...unknown,
   };
 
@@ -605,6 +617,8 @@ final class Geometry {
       other.position == position &&
       other.size == size &&
       other.rotation == rotation &&
+      other.flipHorizontal == flipHorizontal &&
+      other.flipVertical == flipVertical &&
       sameUnknown(other.positionUnknown, positionUnknown) &&
       sameUnknown(other.sizeUnknown, sizeUnknown) &&
       sameUnknown(other.unknown, unknown);
@@ -614,22 +628,140 @@ final class Geometry {
     position,
     size,
     rotation,
+    flipHorizontal,
+    flipVertical,
     unknownHash(positionUnknown),
     unknownHash(sizeUnknown),
     unknownHash(unknown),
   );
 
   @override
-  String toString() => 'Geometry($position, $size, $rotation)';
+  String toString() =>
+      'Geometry($position, $size, $rotation'
+      '${flipHorizontal ? ', flipH' : ''}${flipVertical ? ', flipV' : ''})';
+}
+
+/// The `flip` store register: `{"horizontal": bool, "vertical": bool}`
+/// (a missing key reads as false; other keys are ignored).
+({bool horizontal, bool vertical}) flipFromJson(Object? json) {
+  final m = asMap(json, 'flip');
+  return (
+    horizontal: m['horizontal'] == null
+        ? false
+        : asBool(m['horizontal'], 'horizontal'),
+    vertical: m['vertical'] == null ? false : asBool(m['vertical'], 'vertical'),
+  );
+}
+
+/// The visible part of an image, as fractions (0–1) of the source image.
+///
+/// JSON: `{"left", "top", "width", "height"}`. [fromJson] throws
+/// [FormatException] unless every value is finite, `width` and `height` are
+/// above 0 and the rectangle lies inside the image (a 1e-9 tolerance absorbs
+/// float error, so 0.7 + 0.3 is fine). The image keeps an invalid value raw.
+final class CropRect {
+  const CropRect({
+    this.left = 0,
+    this.top = 0,
+    this.width = 1,
+    this.height = 1,
+    this.unknown = const {},
+  });
+
+  factory CropRect.fromJson(Object? json) {
+    final r = PropReader(asMap(json, 'crop'), 'crop');
+    double read(String key, double fallback) =>
+        r.json[key] == null ? fallback : r.need(key, parseDouble);
+    final c = CropRect(
+      left: read('left', 0),
+      top: read('top', 0),
+      width: read('width', 1),
+      height: read('height', 1),
+    );
+    if (!c.isValid) badShape('a crop inside the image', json);
+    // Marks the absent keys consumed too, so only extra keys are unknown.
+    for (final k in const ['left', 'top', 'width', 'height']) {
+      r.skip(k);
+    }
+    return CropRect(
+      left: c.left,
+      top: c.top,
+      width: c.width,
+      height: c.height,
+      unknown: Map.unmodifiable(r.unknown),
+    );
+  }
+
+  /// The whole image.
+  static const full = CropRect();
+
+  static const _tolerance = 1e-9;
+
+  final double left, top, width, height;
+
+  /// Other keys of the JSON object (from a newer writer), written back
+  /// unchanged; the known keys win on a clash.
+  final Map<String, Object?> unknown;
+
+  /// Whether this rectangle is finite, non-empty and inside the image.
+  bool get isValid =>
+      left.isFinite &&
+      top.isFinite &&
+      width.isFinite &&
+      height.isFinite &&
+      left >= 0 &&
+      top >= 0 &&
+      width > 0 &&
+      height > 0 &&
+      left + width <= 1 + _tolerance &&
+      top + height <= 1 + _tolerance;
+
+  Map<String, Object?> toJson() =>
+      {'left': left, 'top': top, 'width': width, 'height': height}
+        ..addEntries(unknown.entries.where((e) => !_knownKeys.contains(e.key)));
+
+  static const _knownKeys = {'left', 'top', 'width', 'height'};
+
+  @override
+  bool operator ==(Object other) =>
+      other is CropRect &&
+      other.left == left &&
+      other.top == top &&
+      other.width == width &&
+      other.height == height &&
+      sameUnknown(other.unknown, unknown);
+
+  @override
+  int get hashCode =>
+      Object.hash(left, top, width, height, unknownHash(unknown));
+
+  @override
+  String toString() => 'CropRect($left, $top, $width, $height)';
 }
 
 enum ParagraphAlignment { left, center, right, justified }
 
-/// JSON: `{"alignment", "list_level", "style_name"?}`.
+/// The marker style of a list paragraph. JSON names are the enum names.
+/// An unrecognised name from a newer version reads as [none] and stays in
+/// the paragraph's `unknown`.
+enum ListStyle { none, bullet, number, letter }
+
+/// A line spacing multiplier: finite and greater than zero.
+double _parseLineSpacing(Object? v) {
+  final d = asDouble(v, 'line spacing');
+  if (!d.isFinite || d <= 0) badShape('a finite line spacing above 0', v);
+  return d;
+}
+
+/// JSON: `{"alignment", "list_level", "list_style"?, "line_spacing"?,
+/// "style_name"?}`. `list_style` is written only when not `none` and
+/// `line_spacing` only when not 1.0.
 final class ParagraphProperties {
   ParagraphProperties({
     this.alignment = ParagraphAlignment.left,
     this.listLevel = 0,
+    this.listStyle = ListStyle.none,
+    this.lineSpacing = 1.0,
     this.styleName,
     Map<String, Object?> unknown = const {},
   }) : unknown = Map.unmodifiable(unknown);
@@ -649,6 +781,13 @@ final class ParagraphProperties {
           ) ??
           ParagraphAlignment.left,
       listLevel: r.read('list_level', parseInt) ?? 0,
+      listStyle:
+          r.read(
+            'list_style',
+            (v) => enumByName(ListStyle.values, (e) => e.name, v, 'list style'),
+          ) ??
+          ListStyle.none,
+      lineSpacing: r.read('line_spacing', _parseLineSpacing) ?? 1.0,
       styleName: r.read('style_name', parseString),
       unknown: r.unknown,
     );
@@ -656,6 +795,10 @@ final class ParagraphProperties {
 
   final ParagraphAlignment alignment;
   final int listLevel;
+  final ListStyle listStyle;
+
+  /// Line height as a multiple of the font's natural line height.
+  final double lineSpacing;
 
   /// Null means no named paragraph style.
   final String? styleName;
@@ -664,6 +807,8 @@ final class ParagraphProperties {
   Map<String, Object?> toJson() => {
     'alignment': alignment.name,
     'list_level': listLevel,
+    if (listStyle != ListStyle.none) 'list_style': listStyle.name,
+    if (lineSpacing != 1.0) 'line_spacing': lineSpacing,
     'style_name': ?styleName,
     ...unknown,
   };
@@ -673,12 +818,20 @@ final class ParagraphProperties {
       other is ParagraphProperties &&
       other.alignment == alignment &&
       other.listLevel == listLevel &&
+      other.listStyle == listStyle &&
+      other.lineSpacing == lineSpacing &&
       other.styleName == styleName &&
       sameUnknown(other.unknown, unknown);
 
   @override
-  int get hashCode =>
-      Object.hash(alignment, listLevel, styleName, unknownHash(unknown));
+  int get hashCode => Object.hash(
+    alignment,
+    listLevel,
+    listStyle,
+    lineSpacing,
+    styleName,
+    unknownHash(unknown),
+  );
 }
 
 /// Character formatting. A null field means "inherit"; null fields are left
@@ -856,8 +1009,40 @@ final class Text {
     );
   }
 
+  /// Plain [s] split on `\n` into one paragraph per line, one run each.
+  ///
+  /// Paragraph *i* copies its [ParagraphProperties] from
+  /// `styleFrom.paragraphs[min(i, last)]` and its [CharacterProperties] from
+  /// that paragraph's first run. Without [styleFrom] (or where it has no
+  /// paragraphs or runs) defaults are used. The empty string gives `Text([])`.
+  factory Text.fromPlainText(String s, {Text? styleFrom}) {
+    if (s.isEmpty) return Text(const []);
+    final styles = styleFrom?.paragraphs ?? const <Paragraph>[];
+    final lines = s.split('\n');
+    return Text([
+      for (var i = 0; i < lines.length; i++)
+        () {
+          final style = styles.isEmpty
+              ? null
+              : styles[i < styles.length ? i : styles.length - 1];
+          return Paragraph(style?.properties ?? ParagraphProperties(), [
+            TextRun(
+              lines[i],
+              style == null || style.runs.isEmpty
+                  ? CharacterProperties()
+                  : style.runs.first.properties,
+            ),
+          ]);
+        }(),
+    ]);
+  }
+
   final List<Paragraph> paragraphs;
   final Map<String, Object?> unknown;
+
+  /// The runs' text joined, with paragraphs joined by `\n`.
+  String get plainText =>
+      paragraphs.map((p) => p.runs.map((r) => r.text).join()).join('\n');
 
   Map<String, Object?> toJson() => {
     'paragraphs': [for (final p in paragraphs) p.toJson()],
