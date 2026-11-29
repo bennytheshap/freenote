@@ -19,6 +19,9 @@ abstract interface class AlertPresenter {
   Future<void> fidelity(String fileName, FidelityReport r);
 
   Future<KeepChoice> keepNewPresentation();
+
+  /// A plain alert with a [title], a [detail] line and an OK button.
+  Future<void> message(String title, String detail);
 }
 
 /// Presents nothing; answers [KeepChoice.cancel]. For a state with no window.
@@ -33,6 +36,8 @@ final class SilentAlertPresenter implements AlertPresenter {
   Future<void> fidelity(String fileName, FidelityReport r) async {}
   @override
   Future<KeepChoice> keepNewPresentation() async => KeepChoice.cancel;
+  @override
+  Future<void> message(String title, String detail) async {}
 }
 
 /// Shows macOS-style alert dialogs over the navigator behind [navigatorKey].
@@ -93,6 +98,17 @@ final class MacosAlertPresenter implements AlertPresenter {
       ),
     );
     return choice ?? KeepChoice.cancel;
+  }
+
+  @override
+  Future<void> message(String title, String detail) async {
+    final context = _context;
+    if (context == null || !context.mounted) return;
+    await showMacosAlertDialog<void>(
+      context: context,
+      builder: (context) =>
+          _okDialog(context, title: Text(title), message: Text(detail)),
+    );
   }
 
   Future<void> _message(String text) async {

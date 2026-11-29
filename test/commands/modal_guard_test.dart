@@ -26,6 +26,9 @@ final class _GatedDialogs implements FileDialogs {
 
   @override
   Future<String?> pickSave({required String suggestedName}) async => null;
+
+  @override
+  Future<PickedImage?> pickImage() async => null;
 }
 
 void main() {

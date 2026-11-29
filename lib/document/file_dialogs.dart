@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 
@@ -9,6 +11,17 @@ abstract interface class FileDialogs {
   /// The chosen path (with `.freenote` appended when missing), or null if the
   /// user cancelled.
   Future<String?> pickSave({required String suggestedName});
+
+  /// The chosen image file, or null if the user cancelled.
+  Future<PickedImage?> pickImage();
+}
+
+/// An image file the user chose: its base name and bytes.
+final class PickedImage {
+  const PickedImage(this.name, this.bytes);
+
+  final String name;
+  final Uint8List bytes;
 }
 
 /// [path] with a `.freenote` extension, appended only when it is missing.
@@ -19,6 +32,12 @@ const _freenoteType = XTypeGroup(
   label: 'Freenote Presentation',
   extensions: ['freenote'],
   uniformTypeIdentifiers: ['org.getdown.freenote.document'],
+);
+
+const _imageType = XTypeGroup(
+  label: 'Images',
+  extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'],
+  uniformTypeIdentifiers: ['public.image'],
 );
 
 /// [FileDialogs] backed by the platform panels from `file_selector`.
@@ -45,5 +64,12 @@ final class FileSelectorDialogs implements FileDialogs {
     );
     final path = location?.path;
     return path == null ? null : ensureFreenoteExtension(path);
+  }
+
+  @override
+  Future<PickedImage?> pickImage() async {
+    final file = await openFile(acceptedTypeGroups: const [_imageType]);
+    if (file == null) return null;
+    return PickedImage(p.basename(file.path), await file.readAsBytes());
   }
 }

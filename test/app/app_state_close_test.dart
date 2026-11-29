@@ -462,4 +462,6 @@ final class _GatedAlerts implements AlertPresenter {
   Future<void> fidelity(String fileName, FidelityReport r) async {}
   @override
   Future<KeepChoice> keepNewPresentation() => gate;
+  @override
+  Future<void> message(String title, String detail) async {}
 }
