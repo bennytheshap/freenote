@@ -117,6 +117,51 @@ void main() {
     expect(undone.color.red, isNot(closeTo(1.0, 1e-3)));
   });
 
+  testWidgets('editing a 3-stop gradient keeps its middle stop', (t) async {
+    final mid = core.GradientStop(
+      0.4,
+      core.Color(0, 1, 0, 1),
+      unknown: const {'x_mid': 1},
+    );
+    final s = _sessionWith([
+      core.ShapeObject(
+        geometry: _geo(),
+        path: core.ShapePath('rectangle', const {}),
+        fill: core.GradientFill(
+          [
+            core.GradientStop(0.1, core.Color(1, 0, 0, 1)),
+            mid,
+            core.GradientStop(0.9, core.Color(0, 0, 1, 1)),
+          ],
+          90,
+          unknown: const {'x_grad': true},
+        ),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpStyle(t, s);
+
+    await _enter(t, const Key('style_gradient_angle'), '45');
+    var g = (_obj(s, id) as core.ShapeObject).fill as core.GradientFill;
+    expect(g.angle, closeTo(45, 1e-6));
+    expect(g.stops.length, 3);
+    expect(g.stops[0].fraction, 0.1);
+    expect(g.stops[1].fraction, 0.4);
+    expect(g.stops[1].unknown, {'x_mid': 1});
+    expect(g.stops[2].fraction, 0.9);
+    expect(g.unknown, {'x_grad': true});
+
+    await _pickSwatch(t, const Key('style_gradient_end'), '000000');
+    g = (_obj(s, id) as core.ShapeObject).fill as core.GradientFill;
+    expect(g.stops.length, 3);
+    expect(g.stops[1].color.green, closeTo(1, 1e-6));
+    expect(g.stops[2].color.blue, closeTo(0, 1e-3));
+    expect(g.stops[2].fraction, 0.9);
+    expect(g.angle, closeTo(45, 1e-6));
+  });
+
   testWidgets('gradient fill edits stops and angle', (t) async {
     final s = _sessionWith([
       core.ShapeObject(
@@ -262,13 +307,74 @@ void main() {
     await _enter(t, const Key('style_opacity_field'), '-20');
     expect(_obj(s, id).opacity, closeTo(0.0, 1e-6));
 
-    // Driving slider updates model and field.
-    t
-        .widget<MacosSlider>(find.byKey(const Key('style_opacity_slider')))
-        .onChanged(25);
+    // Driving the slider (a click on its track) updates model and field.
+    final r = t.getRect(find.byKey(const Key('style_opacity_slider')));
+    await t.tapAt(Offset(r.left + r.width * 0.25, r.center.dy));
     await t.pump();
-    expect(_obj(s, id).opacity, closeTo(0.25, 1e-6));
-    expect(_textOf(t, const Key('style_opacity_field')), '25');
+    expect(_obj(s, id).opacity, closeTo(0.25, 0.05));
+    expect(
+      _textOf(t, const Key('style_opacity_field')),
+      '${(_obj(s, id).opacity * 100).round()}',
+    );
+  });
+
+  testWidgets('an opacity slider gesture is exactly one undo step', (t) async {
+    final s = _sessionWith([
+      core.ShapeObject(
+        geometry: _geo(),
+        path: core.ShapePath('rectangle', const {}),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpStyle(t, s);
+    final slider = find.byKey(const Key('style_opacity_slider'));
+    final r = t.getRect(slider);
+
+    // A drag of many ticks.
+    var rev = s.revision;
+    final g = await t.startGesture(Offset(r.left + r.width * 0.8, r.center.dy));
+    await t.pump();
+    for (var i = 1; i <= 10; i++) {
+      await g.moveBy(Offset(-r.width * 0.05, 0));
+      await t.pump();
+    }
+    expect(s.revision, rev, reason: 'no edits during the drag');
+    // The slider previews the value being dragged.
+    expect(t.widget<MacosSlider>(slider).value, lessThan(60));
+    await g.up();
+    await t.pump();
+    expect(s.revision, rev + 1);
+    expect(s.undo.undoLabel, 'Change Opacity');
+    expect(_obj(s, id).opacity, lessThan(0.6));
+    s.undoLast();
+    expect(_obj(s, id).opacity, 1.0);
+    await t.pump();
+
+    // A single click on the track.
+    rev = s.revision;
+    await t.tapAt(Offset(r.left + r.width * 0.5, r.center.dy));
+    await t.pump();
+    expect(s.revision, rev + 1);
+    expect(_obj(s, id).opacity, closeTo(0.5, 0.05));
+
+    // A cancelled drag still commits once.
+    rev = s.revision;
+    final c = await t.startGesture(Offset(r.left + r.width * 0.5, r.center.dy));
+    for (var i = 1; i <= 5; i++) {
+      await c.moveBy(Offset(r.width * 0.05, 0));
+      await t.pump();
+    }
+    await c.cancel();
+    await t.pump();
+    expect(s.revision, rev + 1);
+
+    // The field next to it commits one step.
+    rev = s.revision;
+    await _enter(t, const Key('style_opacity_field'), '30');
+    expect(s.revision, rev + 1);
+    expect(_obj(s, id).opacity, closeTo(0.3, 1e-6));
   });
 
   testWidgets(

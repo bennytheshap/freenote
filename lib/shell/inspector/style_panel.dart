@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
@@ -46,6 +48,10 @@ class _StylePanelState extends State<StylePanel> {
   /// Remembers the last non-none shadow per object id so toggling off → on
   /// restores previous values.
   final Map<core.ObjectId, core.Shadow> _rememberedShadows = {};
+
+  /// The opacity (percent) shown by the slider while it is being dragged;
+  /// committed once when the pointer is released or cancelled.
+  double? _opacityDrag;
 
   List<core.ObjectLocation> _selectedLocations() {
     final sel = widget.session.selection;
@@ -199,22 +205,27 @@ class _StylePanelState extends State<StylePanel> {
       final oldEnd = g != null && g.stops.length >= 2
           ? g.stops.last
           : core.GradientStop(1, _defaultGradientEnd);
-      final newStart = startColor == null
-          ? oldStart
-          : core.GradientStop(
-              0,
-              _withColorUnknown(startColor, oldStart.color),
-              unknown: oldStart.unknown,
-            );
-      final newEnd = endColor == null
-          ? oldEnd
-          : core.GradientStop(
-              1,
-              _withColorUnknown(endColor, oldEnd.color),
-              unknown: oldEnd.unknown,
-            );
+      // Keep every stop (an imported gradient may have more than two) and
+      // its position; only the first and last colours are edited here.
+      final stops = g != null && g.stops.length >= 2
+          ? [...g.stops]
+          : [oldStart, oldEnd];
+      if (startColor != null) {
+        stops[0] = core.GradientStop(
+          oldStart.fraction,
+          _withColorUnknown(startColor, oldStart.color),
+          unknown: oldStart.unknown,
+        );
+      }
+      if (endColor != null) {
+        stops[stops.length - 1] = core.GradientStop(
+          oldEnd.fraction,
+          _withColorUnknown(endColor, oldEnd.color),
+          unknown: oldEnd.unknown,
+        );
+      }
       final next = core.GradientFill(
-        [newStart, newEnd],
+        stops,
         angle ?? g?.angle ?? 90,
         unknown: g?.unknown ?? const {},
       );
@@ -323,6 +334,18 @@ class _StylePanelState extends State<StylePanel> {
     });
   }
 
+  /// Commits the dragged opacity as ONE edit. Deferred to a microtask: the
+  /// slider's tap recognizer reports a click's value only after this
+  /// listener has seen the pointer go up.
+  void _endOpacityDrag(Set<core.ObjectId> ids) {
+    scheduleMicrotask(() {
+      final v = _opacityDrag;
+      if (!mounted || v == null) return;
+      setState(() => _opacityDrag = null);
+      _setOpacity(ids, v);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final all = _selectedLocations();
@@ -389,12 +412,19 @@ class _StylePanelState extends State<StylePanel> {
                       ignoring: !canEdit,
                       child: Opacity(
                         opacity: canEdit ? 1.0 : 0.45,
-                        child: MacosSlider(
-                          key: const Key('style_opacity_slider'),
-                          value: (opacityVal ?? 100.0).clamp(0.0, 100.0),
-                          min: 0,
-                          max: 100,
-                          onChanged: (v) => _setOpacity(editableIds, v),
+                        child: Listener(
+                          onPointerUp: (_) => _endOpacityDrag(editableIds),
+                          onPointerCancel: (_) => _endOpacityDrag(editableIds),
+                          child: MacosSlider(
+                            key: const Key('style_opacity_slider'),
+                            value: (_opacityDrag ?? opacityVal ?? 100.0).clamp(
+                              0.0,
+                              100.0,
+                            ),
+                            min: 0,
+                            max: 100,
+                            onChanged: (v) => setState(() => _opacityDrag = v),
+                          ),
                         ),
                       ),
                     ),

@@ -4,9 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/app/app_state.dart';
 import 'package:freenote/app/scope.dart';
 import 'package:freenote/app/theme.dart';
+import 'package:freenote/canvas/geometry_math.dart' show kMinObjectSize;
 import 'package:freenote/canvas/text_edit/text_edit_session.dart';
+import 'package:freenote/canvas/text_style.dart' show measureTextHeight;
 import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/document_session.dart';
+import 'package:freenote/document/object_commands.dart';
 import 'package:freenote/document/selection.dart';
 import 'package:freenote/shell/canvas/canvas_viewport.dart';
 import 'package:freenote/shell/inspector/inspector.dart';
@@ -61,6 +64,36 @@ Future<(AppState, DocumentSession)> _pumpText(
   await t.tap(find.text('Text'));
   await t.pump();
   return (app, session);
+}
+
+/// Pumps a [TextPanel] on its own (the Inspector shows the Text tab only
+/// for a single object; the panel itself handles any selection).
+Future<void> _pumpPanel(WidgetTester t, DocumentSession session) async {
+  t.view.physicalSize = const Size(1200, 900);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  final app = AppState.forTest(session);
+  await t.pumpWidget(
+    MacosApp(
+      theme: FreenoteTheme.light(),
+      home: FreenoteScope(
+        state: app,
+        child: Row(
+          children: [
+            const Spacer(),
+            SizedBox(
+              width: 260,
+              child: ListenableBuilder(
+                listenable: session,
+                builder: (_, _) => TextPanel(session: session, app: app),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  await t.pump();
 }
 
 core.Textbox _tb(DocumentSession s, core.ObjectId id) =>
@@ -435,5 +468,150 @@ void main() {
       _tb(s, lockedId).text.paragraphs.single.runs.single.properties.bold,
       false,
     );
+  });
+
+  testWidgets('B/I/U read and toggle the editable objects only', (t) async {
+    final s = _sessionWith([
+      core.Textbox(
+        geometry: _geo(0),
+        text: core.Text([
+          core.Paragraph(core.ParagraphProperties(), [
+            core.TextRun('Locked', core.CharacterProperties(bold: false)),
+          ]),
+        ]),
+      ),
+      core.Textbox(
+        geometry: _geo(500),
+        text: core.Text([
+          core.Paragraph(core.ParagraphProperties(), [
+            core.TextRun('Open', core.CharacterProperties(bold: true)),
+          ]),
+        ]),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final locked = slide.contents[0].id;
+    final open = slide.contents[1].id;
+    s.select(ObjectSelection(slide.id, {locked}));
+    s.setLocked(true);
+    s.select(ObjectSelection(slide.id, {locked, open}));
+    await _pumpPanel(t, s);
+
+    // Only the unlocked (bold) box counts: not mixed.
+    expect(find.byKey(const Key('text_bold_mixed')), findsNothing);
+    await t.tap(find.byKey(const Key('text_bold')));
+    await t.pump();
+    bool? boldOf(core.ObjectId id) =>
+        _tb(s, id).text.paragraphs.single.runs.single.properties.bold;
+    expect(boldOf(open), isFalse);
+    expect(boldOf(locked), isFalse);
+    await t.tap(find.byKey(const Key('text_bold')));
+    await t.pump();
+    expect(boldOf(open), isTrue);
+    expect(boldOf(locked), isFalse, reason: 'locked is never written');
+  });
+
+  group('whole-object edits refit auto-grow text boxes', () {
+    core.Text sized(double size) => core.Text([
+      core.Paragraph(core.ParagraphProperties(), [
+        core.TextRun('Grow me', core.CharacterProperties(fontSize: size)),
+      ]),
+    ]);
+
+    double grown(core.Text text, double width) =>
+        measureTextHeight(text, width).clamp(kMinObjectSize, double.infinity);
+
+    testWidgets('a size change refits the height in one step', (t) async {
+      final s = _sessionWith([
+        core.Textbox(geometry: _geo(), text: sized(18)),
+        core.Textbox(geometry: _geo(600), text: sized(18), autoGrow: false),
+        core.ShapeObject(
+          geometry: _geo(1100),
+          path: core.ShapePath('rectangle', const {}),
+          text: sized(18),
+        ),
+      ]);
+      final slide = s.presentation.slides.single;
+      final ids = [for (final o in slide.contents) o.id];
+      s.select(ObjectSelection(slide.id, ids.toSet()));
+      await _pumpPanel(t, s);
+      final rev = s.revision;
+      await _enter(t, const Key('text_size'), '72');
+      expect(s.revision, rev + 1);
+      final tb = _tb(s, ids[0]);
+      expect(tb.geometry.size.height, closeTo(grown(tb.text, 400), 1e-6));
+      expect(tb.geometry.size.height, greaterThan(120));
+      expect(tb.geometry.position.y, 100);
+      expect(tb.geometry.size.width, 400);
+      // Fixed-height box and shape keep their geometry.
+      expect(_tb(s, ids[1]).geometry, _geo(600));
+      final sh = core.locateObject(s.presentation, ids[2])!.object.object;
+      expect(sh.geometry, _geo(1100));
+      s.undoLast();
+      expect(_tb(s, ids[0]).geometry, _geo());
+    });
+
+    testWidgets('turning auto-grow on refits', (t) async {
+      final s = _sessionWith([
+        core.Textbox(geometry: _geo(), text: sized(72), autoGrow: false),
+      ]);
+      final slide = s.presentation.slides.single;
+      final id = slide.contents.single.id;
+      s.select(ObjectSelection(slide.id, {id}));
+      await _pumpText(t, s);
+      final rev = s.revision;
+      await t.tap(find.byKey(const Key('text_auto_grow')));
+      await t.pump();
+      expect(s.revision, rev + 1);
+      final tb = _tb(s, id);
+      expect(tb.autoGrow, isTrue);
+      expect(tb.geometry.size.height, closeTo(grown(tb.text, 400), 1e-6));
+    });
+
+    testWidgets('inside a group the group box refits too', (t) async {
+      final s = DocumentSession.untitled();
+      final slideId = s.presentation.slides.single.id;
+      s.edit('Seed', (tx) {
+        core.seedObject(
+          tx,
+          slideId,
+          core.ListName.contents,
+          core.SlideObject(
+            id: 'g',
+            object: core.Group(
+              geometry: core.Geometry(
+                position: (x: 100, y: 100),
+                size: (width: 900, height: 120),
+              ),
+              children: [
+                core.SlideObject(
+                  id: 'tb',
+                  object: core.Textbox(geometry: _geo(), text: sized(18)),
+                ),
+                core.SlideObject(
+                  id: 'r',
+                  object: core.ShapeObject(
+                    geometry: _geo(600),
+                    path: core.ShapePath('rectangle', const {}),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          freshIds: false,
+        );
+      });
+      s.select(ObjectSelection(slideId, {'tb'}));
+      await _pumpText(t, s);
+      final rev = s.revision;
+      await _enter(t, const Key('text_size'), '96');
+      expect(s.revision, rev + 1);
+      final tb = _tb(s, 'tb');
+      final h = grown(tb.text, 400);
+      expect(tb.geometry.size.height, closeTo(h, 1e-6));
+      final g = core.locateObject(s.presentation, 'g')!.object.object;
+      expect(g.geometry.size.height, closeTo(h, 1e-6));
+      expect(g.geometry.size.width, 900);
+    });
   });
 }

@@ -339,7 +339,7 @@ final class FreenoteCommands {
     if (runs.isEmpty) return;
     final on = !runs.every((r) => get(r.properties) == true);
     final value = patch(on);
-    s.setProps(label, texts.keys.toSet(), (o) {
+    s.setTextProps(label, texts.keys.toSet(), (o) {
       final t = texts[o.id];
       if (t == null) return const {};
       final b = RichBuffer.fromText(t)..applyCharacter(0, 1 << 30, value);

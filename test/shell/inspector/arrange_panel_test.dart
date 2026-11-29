@@ -407,4 +407,63 @@ void main() {
     expect(s.revision, rev + 1);
     expect(s.undo.undoLabel, 'Resize');
   });
+
+  testWidgets('rotation is normalised, not clamped', (t) async {
+    final s = _sessionWithShapes([
+      core.Geometry(
+        position: (x: 100, y: 100),
+        size: (width: 200, height: 100),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpArrange(t, s);
+    await _enter(t, const Key('arrange_rotation'), '400');
+    expect(_obj(s, id).object.geometry.rotation, closeTo(40, 1e-9));
+    await t.pump();
+    expect(_textOf(t, const Key('arrange_rotation')), '40');
+    await _enter(t, const Key('arrange_rotation'), '-190');
+    expect(_obj(s, id).object.geometry.rotation, closeTo(170, 1e-9));
+    await _enter(t, const Key('arrange_rotation'), '720');
+    expect(_obj(s, id).object.geometry.rotation, closeTo(0, 1e-9));
+  });
+
+  testWidgets('X/Y with a locked object use the movable objects only', (
+    t,
+  ) async {
+    final s = _sessionWithShapes([
+      core.Geometry(position: (x: 0, y: 0), size: (width: 50, height: 50)),
+      core.Geometry(
+        position: (x: 500, y: 300),
+        size: (width: 100, height: 100),
+      ),
+      core.Geometry(
+        position: (x: 700, y: 400),
+        size: (width: 100, height: 100),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final ids = [for (final o in slide.contents) o.id];
+    s.select(ObjectSelection(slide.id, {ids[0]}));
+    s.setLocked(true);
+    s.select(ObjectSelection(slide.id, ids.toSet()));
+    await _pumpArrange(t, s);
+
+    expect(_textOf(t, const Key('arrange_x')), '500');
+    expect(_textOf(t, const Key('arrange_y')), '300');
+    await _enter(t, const Key('arrange_x'), '600');
+    expect(_obj(s, ids[0]).object.geometry.position.x, 0);
+    expect(_obj(s, ids[1]).object.geometry.position.x, closeTo(600, 1e-9));
+    expect(_obj(s, ids[2]).object.geometry.position.x, closeTo(800, 1e-9));
+    expect(s.undo.undoLabel, 'Move');
+
+    // With only one movable object next to a locked one.
+    s.select(ObjectSelection(slide.id, {ids[0], ids[1]}));
+    await t.pump();
+    expect(_textOf(t, const Key('arrange_x')), '600');
+    await _enter(t, const Key('arrange_y'), '350');
+    expect(_obj(s, ids[1]).object.geometry.position.y, closeTo(350, 1e-9));
+    expect(_obj(s, ids[0]).object.geometry.position.y, 0);
+  });
 }

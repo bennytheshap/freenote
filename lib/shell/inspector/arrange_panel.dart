@@ -173,13 +173,20 @@ class _ArrangePanelState extends State<ArrangePanel> {
     widget.session.setGeometry(updates, label: 'Move');
   }
 
+  /// [degrees] in (-180, 180] (400 -> 40), the convention used elsewhere.
+  static double _normalized(double degrees) {
+    var r = degrees % 360;
+    if (r > 180) r -= 360;
+    return r == 0 ? 0.0 : r;
+  }
+
   void _commitRotation(List<core.ObjectLocation> movable, double degrees) {
     if (movable.isEmpty || !degrees.isFinite) return;
     final updates = <core.ObjectId, core.Geometry>{};
     for (final l in movable) {
       final g = repairedSize(l.object.object.geometry);
       if (g == null) continue;
-      updates[l.object.id] = _copyGeometry(g, rotation: degrees);
+      updates[l.object.id] = _copyGeometry(g, rotation: _normalized(degrees));
     }
     if (updates.isEmpty) return;
     widget.session.setGeometry(updates, label: 'Rotate');
@@ -239,14 +246,20 @@ class _ArrangePanelState extends State<ArrangePanel> {
     );
     final (rotVal, rotMixed) = _commonValue(geometries.map((g) => g.rotation));
 
-    final isMulti = top.length > 1;
-    final multiBounds = isMulti ? unionBounds(geometries) : null;
+    // X/Y show and move the box of what can move: locked objects stay
+    // put, so they must not shift the reference box.
+    final placed = [
+      for (final l in movable.isNotEmpty ? movable : top)
+        l.object.object.geometry,
+    ];
+    final isMulti = placed.length > 1;
+    final multiBounds = isMulti ? unionBounds(placed) : null;
     final posX = isMulti
         ? multiBounds!.left
-        : (geometries.isEmpty ? null : geometries.single.position.x);
+        : (placed.isEmpty ? null : placed.single.position.x);
     final posY = isMulti
         ? multiBounds!.top
-        : (geometries.isEmpty ? null : geometries.single.position.y);
+        : (placed.isEmpty ? null : placed.single.position.y);
 
     final constrain = _constrainFor(top);
 
@@ -400,8 +413,8 @@ class _ArrangePanelState extends State<ArrangePanel> {
                         key: const Key('arrange_rotation'),
                         value: rotVal,
                         mixed: rotMixed,
-                        min: -360,
-                        max: 360,
+                        min: -100000,
+                        max: 100000,
                         decimals: 1,
                         suffix: '°',
                         enabled: canEditGeom,

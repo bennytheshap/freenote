@@ -542,6 +542,73 @@ extension ObjectCommands on DocumentSession {
     });
   }
 
+  /// [setProps] for text-bearing objects: in the same ONE edit, every
+  /// auto-growing [core.Textbox] whose text or auto-grow the write changes
+  /// gets its height re-measured for the new text (top-left and width
+  /// fixed, as the canvas text editor does) and its enclosing groups
+  /// refitted. Shapes and fixed-height text boxes keep their geometry.
+  void setTextProps(
+    String label,
+    Set<core.ObjectId> ids,
+    Map<String, Object?> Function(core.SlideObject) props,
+  ) {
+    final store = editor.store;
+    final writes = <(core.ObjectId, String, Object?)>[];
+    final grown = <core.ObjectId, core.Geometry>{};
+    for (final id in ids) {
+      final l = core.locateObject(presentation, id);
+      if (l == null || !_movable(l)) continue;
+      final changed = <String, Object?>{};
+      for (final MapEntry(:key, :value) in props(l.object).entries) {
+        if (!_allFinite(value)) {
+          throw ArgumentError.value(value, key, 'must be finite');
+        }
+        if (!_jsonEquals(store.valueOf(id, key), value)) {
+          writes.add((id, key, value));
+          changed[key] = value;
+        }
+      }
+      final o = l.object.object;
+      if (o is! core.Textbox || changed.isEmpty) continue;
+      final autoGrow = changed.containsKey(core.Prop.autoGrow)
+          ? changed[core.Prop.autoGrow] != false
+          : o.autoGrow;
+      if (!autoGrow) continue;
+      final text = changed.containsKey(core.Prop.text)
+          ? (changed[core.Prop.text] == null
+                ? core.Text(const [])
+                : core.Text.fromJson(changed[core.Prop.text]))
+          : o.text;
+      final g = repairedSize(o.geometry);
+      if (g == null) continue;
+      final h = math.max(measureTextHeight(text, g.size.width), kMinObjectSize);
+      if (!h.isFinite || (h - g.size.height).abs() <= 1e-9) continue;
+      grown[id] = core.Geometry(
+        position: g.position,
+        size: (width: g.size.width, height: h),
+        rotation: g.rotation,
+        flipHorizontal: g.flipHorizontal,
+        flipVertical: g.flipVertical,
+        positionUnknown: g.positionUnknown,
+        sizeUnknown: g.sizeUnknown,
+        unknown: g.unknown,
+      );
+    }
+    if (grown.isNotEmpty) {
+      final sane = {
+        for (final MapEntry(:key, :value) in grown.entries)
+          key: ?sanitizeGeometry(value),
+      };
+      writes.addAll(_geometryWrites(_resolveGeometry(sane)));
+    }
+    if (writes.isEmpty) return;
+    edit(label, (tx) {
+      for (final (id, key, value) in writes) {
+        tx.set(id, key, value);
+      }
+    });
+  }
+
   /// Writes the store [props] of [id] and, when given, its new [geometry]
   /// with every enclosing group refitted, as ONE edit labelled [label]
   /// (an auto-growing text box's text and height). A gone, unknown or

@@ -308,7 +308,7 @@ class _TextPanelState extends State<TextPanel> {
       editor.applyCharacter(patch);
       return;
     }
-    widget.session.setProps(label, editableIds, (so) {
+    widget.session.setTextProps(label, editableIds, (so) {
       final t = _textOf(so.object);
       if (t == null) return const {};
       final b = RichBuffer.fromText(t)..applyCharacter(0, 1 << 30, patch);
@@ -326,7 +326,7 @@ class _TextPanelState extends State<TextPanel> {
       editor.applyParagraph(update);
       return;
     }
-    widget.session.setProps(label, editableIds, (so) {
+    widget.session.setTextProps(label, editableIds, (so) {
       final t = _textOf(so.object);
       if (t == null) return const {};
       final source = t.paragraphs.isEmpty
@@ -353,7 +353,7 @@ class _TextPanelState extends State<TextPanel> {
   );
 
   void _setAutoGrow(Set<core.ObjectId> editableTextboxIds, bool value) {
-    widget.session.setProps('Auto-grow', editableTextboxIds, (so) {
+    widget.session.setTextProps('Auto-grow', editableTextboxIds, (so) {
       if (so.object is! core.Textbox) return const {};
       return {core.Prop.autoGrow: value ? null : false};
     });
@@ -372,7 +372,15 @@ class _TextPanelState extends State<TextPanel> {
     };
     final canEdit = widget.app.textEdit != null || editableIds.isNotEmpty;
 
-    final state = _readState(textTargets);
+    // Locked objects never change, so they must not steer what a toggle
+    // does either: read from the editable targets when there are any.
+    final editableTargets = [
+      for (final l in textTargets)
+        if (editableIds.contains(l.object.id)) l,
+    ];
+    final state = _readState(
+      editableTargets.isNotEmpty ? editableTargets : textTargets,
+    );
     final fontOptions = <String>[
       ...kBundledFonts,
       ...[...state.extraFonts]..sort(),
@@ -386,14 +394,20 @@ class _TextPanelState extends State<TextPanel> {
       for (final l in textboxes)
         if (!_isLocked(l)) l.object.id,
     };
+    final growBoxes = editableTextboxIds.isEmpty
+        ? textboxes
+        : [
+            for (final l in textboxes)
+              if (editableTextboxIds.contains(l.object.id)) l,
+          ];
     final bool? autoGrowState;
-    if (textboxes.isEmpty) {
+    if (growBoxes.isEmpty) {
       autoGrowState = null;
-    } else if (textboxes.every(
+    } else if (growBoxes.every(
       (l) => (l.object.object as core.Textbox).autoGrow,
     )) {
       autoGrowState = true;
-    } else if (textboxes.every(
+    } else if (growBoxes.every(
       (l) => !(l.object.object as core.Textbox).autoGrow,
     )) {
       autoGrowState = false;
