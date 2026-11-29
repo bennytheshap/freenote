@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart' show Axis;
+import 'package:flutter/painting.dart' show Axis, Offset;
 import 'package:freenote_core/freenote_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -10,7 +10,8 @@ import '../canvas/media_images.dart';
 import '../canvas/text_edit/text_edit_handle.dart';
 import '../document/document_io.dart';
 import '../document/document_session.dart';
-import '../document/image_import.dart';
+import '../document/file_dialogs.dart' show PickedImage;
+import '../document/image_inserter.dart';
 import '../document/object_clipboard.dart';
 import '../document/object_commands.dart';
 import '../document/recent_files.dart';
@@ -586,28 +587,41 @@ final class AppState extends ChangeNotifier {
   /// A second call while one is picking is ignored.
   Future<void> insertImageFromPicker() async {
     if (_pickingImage || !canInsertObjects) return;
-    final s = _session!;
     _pickingImage = true;
     try {
       editors.flushAll();
-      final picked = await services.dialogs.pickImage();
-      if (picked == null) return;
-      final ImageInfo info;
+      final PickedImage? picked;
       try {
-        info = await inspectImage(picked.bytes);
-      } on ImageImportException catch (e) {
+        picked = await services.dialogs.pickImage();
+      } on Object {
         await services.alerts.message(
           "Can't insert image",
-          '“${picked.name}” can\'t be inserted. ${e.reason}',
+          'The file could not be chosen.',
         );
         return;
       }
-      if (!identical(_session, s) || !canInsertObjects) return;
-      final mediaId = s.addMedia(picked.name, picked.bytes);
-      s.insertImage(mediaId, info);
+      if (picked == null) return;
+      await imageInserter.insertFiles([picked]);
     } finally {
       _pickingImage = false;
     }
+  }
+
+  /// The shared path for inserting image files (picker and drop).
+  late final ImageInserter imageInserter = ImageInserter(
+    session: () => _session,
+    canInsert: () => canInsertObjects,
+    alerts: () => services.alerts,
+  );
+
+  /// Inserts dropped image [files] on the focused slide, the first centred on
+  /// [at] (slide points), as one undo step. Editors are flushed first. Files
+  /// that are not images, or cannot be read, are reported by name; the rest
+  /// still insert. Never throws.
+  Future<void> insertDroppedImages(List<PickedImage> files, Offset at) async {
+    if (!canInsertObjects || files.isEmpty) return;
+    editors.flushAll();
+    await imageInserter.insertFiles(files, at: at, requireImageExtension: true);
   }
 
   List<String> get _importable => [

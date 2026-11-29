@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+/// The largest image file Freenote imports.
+const kMaxImageBytes = 50 << 20;
+
 /// Why an image could not be imported. [reason] is meant for the user.
 final class ImageImportException implements Exception {
   const ImageImportException(this.reason);
@@ -25,7 +28,7 @@ final class ImageInfo {
 /// (SVG included), and zero or over-[maxPixels] dimensions.
 Future<ImageInfo> inspectImage(
   Uint8List bytes, {
-  int maxBytes = 50 << 20,
+  int maxBytes = kMaxImageBytes,
   int maxPixels = 100000000,
 }) async {
   if (bytes.isEmpty) throw const ImageImportException('The file is empty.');

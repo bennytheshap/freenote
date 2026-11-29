@@ -118,8 +118,8 @@ void main() {
       final s = DocumentSession.untitled();
       final app = makeApp(s);
       dialogs.imageAnswers.add(PickedImage('dot.png', kTinyPng));
-      final pending = app.insertImageFromPicker();
       await t.runAsync(() async {
+        final pending = app.insertImageFromPicker();
         await app.close(); // pristine: closes at once
         await pending;
       });

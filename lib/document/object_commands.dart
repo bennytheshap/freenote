@@ -94,28 +94,71 @@ extension ObjectCommands on DocumentSession {
   /// Inserts the image [mediaId] centred on the focused slide, one point
   /// per pixel but scaled down (never up) to fit 70% of the slide, and
   /// selects it. Throws [StateError] when no slide is focused.
-  core.ObjectId insertImage(String mediaId, ImageInfo info) {
-    if (info.width <= 0 || info.height <= 0) {
-      throw ArgumentError.value(info, 'info', 'image has no size');
-    }
-    final slide = presentation.slideSize;
-    final scale = math.min(
-      1.0,
-      math.min(
-        slide.width * 0.7 / info.width,
-        slide.height * 0.7 / info.height,
-      ),
-    );
-    return _insert(
-      'Insert Image',
-      core.ImageObject(
-        geometry: _centred(
-          math.max(info.width * scale, kMinObjectSize),
-          math.max(info.height * scale, kMinObjectSize),
+  core.ObjectId insertImage(String mediaId, ImageInfo info) =>
+      insertImages([(mediaId, info)]).single;
+
+  /// Inserts several images as ONE undo step ('Insert Image', or 'Insert
+  /// Images' for more than one) and selects them all. Each is sized as in
+  /// [insertImage]. The first is centred on [at] (slide points; the slide's
+  /// centre when null or not finite), each next one [step] points right and
+  /// down from the previous, and every box is clamped to lie inside the slide
+  /// (an image larger than the slide is centred on it). Returns the new ids
+  /// in order. Throws [StateError] when no slide is focused and
+  /// [ArgumentError] for an image with no size.
+  List<core.ObjectId> insertImages(
+    List<(String, ImageInfo)> images, {
+    Offset? at,
+    double step = 24,
+  }) {
+    final slide = focusedSlide;
+    if (slide == null) throw StateError('no focused slide');
+    if (images.isEmpty) return const [];
+    final size = presentation.slideSize;
+    final centre = at != null && at.dx.isFinite && at.dy.isFinite
+        ? at
+        : Offset(size.width / 2, size.height / 2);
+    double place(double c, double extent, double limit) => extent >= limit
+        ? (limit - extent) / 2
+        : (c - extent / 2).clamp(0, limit - extent).toDouble();
+    final objects = <core.SlideObject>[];
+    for (var i = 0; i < images.length; i++) {
+      final (mediaId, info) = images[i];
+      if (info.width <= 0 || info.height <= 0) {
+        throw ArgumentError.value(info, 'info', 'image has no size');
+      }
+      final fit = math.min(
+        1.0,
+        math.min(
+          size.width * 0.7 / info.width,
+          size.height * 0.7 / info.height,
         ),
-        resource: core.Resource.indirect(mediaId),
-      ),
-    );
+      );
+      final w = math.max(info.width * fit, kMinObjectSize);
+      final h = math.max(info.height * fit, kMinObjectSize);
+      objects.add(
+        core.SlideObject(
+          id: '',
+          object: core.ImageObject(
+            geometry: core.Geometry(
+              position: (
+                x: place(centre.dx + i * step, w, size.width),
+                y: place(centre.dy + i * step, h, size.height),
+              ),
+              size: (width: w, height: h),
+            ),
+            resource: core.Resource.indirect(mediaId),
+          ),
+        ),
+      );
+    }
+    final ids = <core.ObjectId>[];
+    edit(images.length == 1 ? 'Insert Image' : 'Insert Images', (tx) {
+      for (final o in objects) {
+        ids.add(core.seedObject(tx, slide, core.ListName.contents, o));
+      }
+    });
+    select(ObjectSelection(slide, ids.toSet()));
+    return ids;
   }
 
   // --------------------------------------------------------------- geometry

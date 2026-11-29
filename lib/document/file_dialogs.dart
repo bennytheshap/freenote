@@ -16,12 +16,22 @@ abstract interface class FileDialogs {
   Future<PickedImage?> pickImage();
 }
 
-/// An image file the user chose: its base name and bytes.
+/// An image file to insert (chosen in the panel or dropped): its base name
+/// and its bytes, read lazily so a failing or oversize file can be reported
+/// instead of crashing the flow that asked for it.
 final class PickedImage {
-  const PickedImage(this.name, this.bytes);
+  /// A file whose [bytes] are already in memory.
+  PickedImage(this.name, Uint8List bytes)
+    : read = (() async => bytes),
+      length = bytes.length;
+
+  /// A file read on demand by [read], which may throw. [length], when known,
+  /// lets the size limit be checked before anything is read.
+  const PickedImage.lazy(this.name, {required this.read, this.length});
 
   final String name;
-  final Uint8List bytes;
+  final Future<Uint8List> Function() read;
+  final int? length;
 }
 
 /// [path] with a `.freenote` extension, appended only when it is missing.
@@ -70,6 +80,18 @@ final class FileSelectorDialogs implements FileDialogs {
   Future<PickedImage?> pickImage() async {
     final file = await openFile(acceptedTypeGroups: const [_imageType]);
     if (file == null) return null;
-    return PickedImage(p.basename(file.path), await file.readAsBytes());
+    // Only the size is asked for here (best effort); the bytes are read by
+    // the inserter, after its size check, with every failure reported.
+    int? length;
+    try {
+      length = await file.length();
+    } on Object {
+      length = null;
+    }
+    return PickedImage.lazy(
+      p.basename(file.path),
+      read: file.readAsBytes,
+      length: length,
+    );
   }
 }

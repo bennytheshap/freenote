@@ -14,6 +14,9 @@ final class FakeFileDialogs implements FileDialogs {
   final List<String> suggestedNames = [];
   final List<PickedImage?> imageAnswers = [];
 
+  /// When set, [pickImage] throws it (a panel that failed).
+  Object? pickError;
+
   @override
   Future<String?> pickOpen({required List<String> extensions}) async =>
       openAnswers.isEmpty ? null : openAnswers.removeAt(0);
@@ -25,8 +28,11 @@ final class FakeFileDialogs implements FileDialogs {
   }
 
   @override
-  Future<PickedImage?> pickImage() async =>
-      imageAnswers.isEmpty ? null : imageAnswers.removeAt(0);
+  Future<PickedImage?> pickImage() async {
+    final error = pickError;
+    if (error != null) throw error;
+    return imageAnswers.isEmpty ? null : imageAnswers.removeAt(0);
+  }
 }
 
 /// Records every alert and answers [keepNewPresentation] from [keepAnswers].
