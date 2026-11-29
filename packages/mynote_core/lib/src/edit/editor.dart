@@ -46,9 +46,11 @@ final class TxBuilder {
   ///
   /// With a [parent], the node goes into its [list] at [index] among the
   /// current live children (null appends). [props] become initial
-  /// properties.
+  /// properties. [id] fixes the new node's id (used when seeding a model
+  /// whose ids must be kept); by default a fresh [newObjectId] is used.
   ObjectId create(
     String type, {
+    ObjectId? id,
     ObjectId? parent,
     String? list,
     int? index,
@@ -57,7 +59,7 @@ final class TxBuilder {
     if ((parent == null) != (list == null)) {
       throw ArgumentError('parent and list must be given together');
     }
-    final id = newObjectId();
+    id ??= newObjectId();
     _ops.add(CreateNode(_clock.tick(), id, type));
     _created[id] = type;
     _prior[(id, kDeleted)] = (true, null);

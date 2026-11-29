@@ -8,3 +8,8 @@ export 'src/crdt/ops.dart';
 export 'src/ids.dart';
 export 'src/edit/editor.dart';
 export 'src/edit/undo.dart';
+export 'src/model/model.dart';
+export 'src/model/projection.dart';
+export 'src/model/schema.dart';
+export 'src/model/seed.dart';
+export 'src/model/values.dart';

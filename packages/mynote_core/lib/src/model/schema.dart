@@ -1,0 +1,75 @@
+/// Store layout of a presentation: node types, list names and prop keys.
+///
+/// Nested values (fill, stroke, shadow, text, path, resource, …) are stored
+/// as single registers holding the value class's `toJson()` shape.
+library;
+
+import 'values.dart';
+
+/// The id of the root `presentation` node.
+const kPresentationId = 'presentation';
+
+const Size2 kDefaultSlideSize = (width: 1920, height: 1080);
+const kDefaultThemeName = 'Basic White';
+
+/// Node `type`s.
+abstract final class NodeType {
+  static const presentation = 'presentation';
+  static const layout = 'layout';
+  static const slide = 'slide';
+  static const textbox = 'textbox';
+  static const shape = 'shape';
+  static const image = 'image';
+  static const group = 'group';
+}
+
+/// Child list names.
+abstract final class ListName {
+  /// Presentation → layouts.
+  static const layouts = 'layouts';
+
+  /// Presentation → slides.
+  static const slides = 'slides';
+
+  /// Slide or layout → canvas objects, in z-order (back to front).
+  static const contents = 'contents';
+
+  /// Group → canvas objects, in z-order.
+  static const children = 'children';
+}
+
+/// Property keys.
+abstract final class Prop {
+  // Presentation.
+  static const slideSize = 'slide_size';
+  static const themeName = 'theme_name';
+  static const stylesheet = 'stylesheet';
+
+  // Layout and slide.
+  static const name = 'name';
+  static const background = 'background';
+  static const layout = 'layout';
+  static const isSkipped = 'is_skipped';
+  static const presenterNotes = 'presenter_notes';
+
+  // Every canvas object.
+  static const sourceKind = 'source_kind';
+  static const placeholderType = 'placeholder_type';
+  static const isVisible = 'is_visible';
+  static const position = 'position';
+  static const size = 'size';
+  static const rotation = 'rotation';
+  static const opacity = 'opacity';
+  static const locked = 'locked';
+
+  // Textbox, shape and image.
+  static const text = 'text';
+  static const fill = 'fill';
+  static const stroke = 'stroke';
+  static const shadow = 'shadow';
+  static const path = 'path';
+  static const presetIdentifier = 'preset_identifier';
+  static const resource = 'resource';
+  static const mask = 'mask';
+  static const description = 'description';
+}

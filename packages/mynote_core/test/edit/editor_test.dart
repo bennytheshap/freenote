@@ -137,4 +137,14 @@ void main() {
     expect(t.ops.single.stamp, OpStamp(42, 'A'));
     expect(editor.store.valueOf('n1', 'x'), 1);
   });
+
+  test('create can take a fixed id', () {
+    final editor = newEditor();
+    editor.transact('Add', (tx) {
+      expect(tx.create('deck', id: 'root'), 'root');
+      tx.create('slide', id: 's1', parent: 'root', list: 'slides');
+    });
+    expect(editor.store.node('root')!.type, 'deck');
+    expect(editor.store.children('root', 'slides'), ['s1']);
+  });
 }
