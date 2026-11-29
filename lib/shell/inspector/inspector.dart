@@ -9,6 +9,7 @@ import '../../document/selection.dart';
 import 'arrange_panel.dart';
 import 'document_inspector.dart';
 import 'slide_inspector.dart';
+import 'style_panel.dart';
 
 /// What the Format inspector is formatting.
 enum InspectorContext { none, slide, text, shape, image, multiple }
@@ -86,6 +87,7 @@ class Inspector extends StatelessWidget {
           tabs: tabs,
           bodyFor: (tab) => switch (tab) {
             'Slide' when session != null => SlideInspector(session: session),
+            'Style' when session != null => StylePanel(session: session),
             'Arrange' when session != null => ArrangePanel(session: session),
             _ => _Hint(tab),
           },
