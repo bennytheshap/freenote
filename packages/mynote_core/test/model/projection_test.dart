@@ -344,12 +344,85 @@ void main() {
     editor.transact('Import', (tx) => seedPresentation(tx, deck));
     final node = editor.store.node('chart-1')!;
     expect(node.type, 'chart');
-    expect(node.props['series'], [
-      {'label': 'Q1', 'value': 3},
-    ]);
+    expect(node.props[Prop.unknownRaw], (chart.object as UnknownObject).raw);
+    expect(node.props.containsKey('series'), isFalse);
     expect(node.props.containsKey(Prop.position), isFalse);
     final projected = projectPresentation(editor.store);
     expect(projected.toJson(), deck.toJson());
     expect(projected, deck);
+  });
+
+  test('unknown object raw keys cannot collide with slide object props', () {
+    final chart = SlideObject(
+      id: 'chart-1',
+      object: UnknownObject(
+        variant: 'chart',
+        raw: const {'is_visible': false, 'source_kind': 'layout'},
+      ),
+    );
+    final scalar = SlideObject(
+      id: 'chart-2',
+      object: UnknownObject(variant: 'chart', raw: 'default'),
+    );
+    final deck = Presentation(
+      slides: [
+        Slide(id: 'slide-1', contents: [chart, scalar]),
+      ],
+    );
+    final editor = newEditor();
+    editor.transact('Import', (tx) => seedPresentation(tx, deck));
+    expect(editor.store.node('chart-1')!.props[Prop.isVisible], isTrue);
+    final projected = projectPresentation(editor.store);
+    final contents = projected.slides.single.contents;
+    expect(contents.first.isVisible, isTrue);
+    expect(contents.first.sourceKind, SourceKind.user);
+    expect((contents.first.object as UnknownObject).raw, {
+      'is_visible': false,
+      'source_kind': 'layout',
+    });
+    expect((contents.last.object as UnknownObject).raw, 'default');
+    expect(projected, deck);
+  });
+
+  test('nested unknowns use theme_ext, placeholder_ext and the value maps', () {
+    final deck = Presentation(
+      slideSizeUnknown: const {'unit': 'pt'},
+      themeUnknown: const {'variant': 'dark'},
+      slides: [
+        Slide(
+          id: 'slide-1',
+          contents: [
+            SlideObject(
+              id: 'title',
+              placeholderType: PlaceholderType.title,
+              placeholderUnknown: const {'index': 2},
+              object: Textbox(
+                geometry: Geometry(
+                  position: (x: 1, y: 2),
+                  size: (width: 3, height: 4),
+                  positionUnknown: const {'z': 1.5},
+                  sizeUnknown: const {'depth': 3},
+                ),
+                text: Text(const []),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    final editor = newEditor();
+    editor.transact('Import', (tx) => seedPresentation(tx, deck));
+    final root = editor.store.node(kPresentationId)!;
+    expect(root.props[Prop.slideSize], {
+      'unit': 'pt',
+      'width': 1920,
+      'height': 1080,
+    });
+    expect(root.props[Prop.themeExt], {'variant': 'dark'});
+    final title = editor.store.node('title')!;
+    expect(title.props[Prop.placeholderExt], {'index': 2});
+    expect(title.props[Prop.position], {'z': 1.5, 'x': 1, 'y': 2});
+    expect(title.props[Prop.size], {'depth': 3, 'width': 3, 'height': 4});
+    expect(projectPresentation(editor.store), deck);
   });
 }

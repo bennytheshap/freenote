@@ -125,7 +125,8 @@ void main() {
 
     final twoVariants = _copy(good);
     final union = _object(_slide(twoVariants, 0), 0)['object']! as Map;
-    union['shape'] = union['textbox'];
+    // A valid second variant, so only the one-key rule can reject it.
+    union['chart'] = <String, Object?>{};
     expect(schema.validate(twoVariants).isValid, isFalse);
 
     // Deep inside text → run → character properties → colour.
@@ -160,14 +161,34 @@ void main() {
             as Map<String, Object?>;
     shape['future_shape_key'] = {'corner_style': 'squircle'};
     _slide(json, 1)['future_slide_key'] = 'kept';
+    // Extra keys inside nested known objects.
+    (json['theme']! as Map)['variant'] = 'dark';
+    (json['slide_size']! as Map)['unit'] = 'pt';
+    (_object(_slide(json, 0), 0)['placeholder_info']! as Map)['index'] = 2;
+    ((shape['geometry']! as Map)['position']! as Map)['z'] = 1.5;
+    ((shape['geometry']! as Map)['size']! as Map)['depth'] = 3;
 
     final expected = _copy(json);
     final loaded = presentationFromSnapshot(json);
     expect(loaded.unknown['future_top_level'], {
       'nested': [1, 2, 3],
     });
+    expect(loaded.themeUnknown, {'variant': 'dark'});
+    expect(loaded.slideSizeUnknown, {'unit': 'pt'});
+    final title = loaded.slides[0].contents[0];
+    expect(title.placeholderUnknown, {'index': 2});
+    final geometry = loaded.slides[0].contents[2].object.geometry;
+    expect(geometry.positionUnknown, {'z': 1.5});
+    expect(geometry.sizeUnknown, {'depth': 3});
     expect(_copy(presentationToSnapshot(loaded)), expected);
     expect(_loadSchema().validate(expected).isValid, isTrue);
+
+    // And through the store.
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Import', (tx) => seedPresentation(tx, loaded));
+    final projected = projectPresentation(editor.store);
+    expect(projected, loaded);
+    expect(_copy(presentationToSnapshot(projected)), expected);
   });
 
   test('missing type identifiers are accepted on read', () {
@@ -246,6 +267,28 @@ void main() {
     expect(object.raw, chart);
     expect(object.geometry.size, (width: 300, height: 200));
 
+    expect(_copy(presentationToSnapshot(loaded)), expected);
+    expect(_loadSchema().validate(expected).isValid, isTrue);
+  });
+
+  test('unknown object variant with a non-object value round-trips', () {
+    final json = _copy(presentationToSnapshot(fullPresentation()));
+    (_slide(json, 2)['contents']! as List).add({
+      'type_identifier': '${_prefix}slide-object',
+      'id': 'slide-3-chart',
+      'source_kind': 'user',
+      'is_visible': true,
+      'object': {
+        'type_identifier': '${_prefix}canvas-object',
+        'chart': 'default',
+      },
+    });
+    final expected = _copy(json);
+
+    final loaded = presentationFromSnapshot(json);
+    final object = loaded.slides[2].contents.single.object as UnknownObject;
+    expect(object.variant, 'chart');
+    expect(object.raw, 'default');
     expect(_copy(presentationToSnapshot(loaded)), expected);
     expect(_loadSchema().validate(expected).isValid, isTrue);
   });

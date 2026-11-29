@@ -17,17 +17,25 @@ import 'values.dart';
 /// [SlideObject.unknown].
 /// Deleted nodes are skipped. Nodes of unknown type under `layouts` or
 /// `slides` are skipped; under `contents` or `children` they project as an
-/// [UnknownObject] holding their props (other than the slide object ones).
+/// [UnknownObject] holding their `unknown_raw` value, or (for nodes not
+/// seeded from an UnknownObject) their props other than the slide object
+/// ones. `theme_ext` and `placeholder_ext` become `Presentation.themeUnknown`
+/// and `SlideObject.placeholderUnknown`.
 Presentation projectPresentation(DocStore store) {
   final node = store.node(kPresentationId);
   if (node == null) return Presentation();
   final r = PropReader(node.props, node.type);
-  final slideSize = r.read(Prop.slideSize, size2FromJson) ?? kDefaultSlideSize;
+  final (slideSize, slideSizeUnknown) =
+      r.read(Prop.slideSize, size2WithUnknownFromJson) ??
+      (kDefaultSlideSize, const <String, Object?>{});
   final themeName = r.read(Prop.themeName, parseString) ?? kDefaultThemeName;
+  final themeUnknown = r.read(Prop.themeExt, parseMap) ?? const {};
   final stylesheet = r.read(Prop.stylesheet, parseMap) ?? const {};
   return Presentation(
     slideSize: slideSize,
     themeName: themeName,
+    slideSizeUnknown: slideSizeUnknown,
+    themeUnknown: themeUnknown,
     stylesheet: stylesheet,
     layouts: [
       for (final id in store.children(kPresentationId, ListName.layouts))
@@ -86,24 +94,40 @@ SlideObject _object(DocStore store, NodeView node) {
     Prop.placeholderType,
     PlaceholderType.fromJson,
   );
+  final placeholderUnknown = placeholderType == null
+      ? const <String, Object?>{}
+      : r.read(Prop.placeholderExt, parseMap) ?? const <String, Object?>{};
   final isVisible = r.read(Prop.isVisible, parseBool) ?? true;
   final slideObjectExt = r.read(Prop.slideObjectExt, parseMap) ?? const {};
   SlideObject slideObject(CanvasObject object) => SlideObject(
     id: node.id,
     sourceKind: sourceKind,
     placeholderType: placeholderType,
+    placeholderUnknown: placeholderUnknown,
     isVisible: isVisible,
     object: object,
     unknown: slideObjectExt,
   );
   if (!_canvasTypes.contains(node.type)) {
-    // A type from a newer version: keep every other prop verbatim.
-    return slideObject(UnknownObject(variant: node.type, raw: r.unknown));
+    // A type from a newer version. Seeded UnknownObjects keep their value in
+    // `unknown_raw`; for nodes written some other way, keep every other prop.
+    final raw = node.props.containsKey(Prop.unknownRaw)
+        ? node.props[Prop.unknownRaw]
+        : r.unknown;
+    return slideObject(UnknownObject(variant: node.type, raw: raw));
   }
+  final (position, positionUnknown) =
+      r.read(Prop.position, vec2WithUnknownFromJson) ??
+      ((x: 0.0, y: 0.0), const <String, Object?>{});
+  final (size, sizeUnknown) =
+      r.read(Prop.size, size2WithUnknownFromJson) ??
+      ((width: 0.0, height: 0.0), const <String, Object?>{});
   final geometry = Geometry(
-    position: r.read(Prop.position, vec2FromJson) ?? (x: 0, y: 0),
-    size: r.read(Prop.size, size2FromJson) ?? (width: 0, height: 0),
+    position: position,
+    size: size,
     rotation: r.read(Prop.rotation, parseDouble) ?? 0,
+    positionUnknown: positionUnknown,
+    sizeUnknown: sizeUnknown,
     unknown: r.read(Prop.geometryExt, parseMap) ?? const {},
   );
   final opacity = r.read(Prop.opacity, parseDouble) ?? 1;

@@ -279,6 +279,23 @@ void main() {
       isNot(ShapePath('star', const {'points': 6})),
     );
   });
+
+  test('nested unknown keys round-trip through model JSON', () {
+    final json = jsonDecode(
+      jsonEncode(fullPresentation().toJson()),
+    ) as Map<String, Object?>;
+    (json['theme']! as Map)['variant'] = 'dark';
+    (json['slide_size']! as Map)['unit'] = 'pt';
+    final slide = (json['slides']! as List).first as Map;
+    final title = (slide['contents']! as List).first as Map;
+    (title['placeholder_info']! as Map)['index'] = 2;
+    final textbox = (title['object']! as Map)['textbox']! as Map;
+    ((textbox['geometry']! as Map)['position']! as Map)['z'] = 1.5;
+    final expected = jsonDecode(jsonEncode(json));
+    final loaded = Presentation.fromJson(json);
+    expect(jsonDecode(jsonEncode(loaded.toJson())), expected);
+    expect(Presentation.fromJson(loaded.toJson()), loaded);
+  });
 }
 
 Map<String, Object?> textboxJson({Object? fill}) => {

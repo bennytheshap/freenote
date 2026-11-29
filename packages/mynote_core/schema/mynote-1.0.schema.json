@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mynote.org/schema/mynote-1.0.schema.json",
   "title": "Mynote presentation snapshot (main.json), format 1.0",
-  "description": "Every object of a known type carries \"type_identifier\": \"org.mynote.content.<name>\". Every object allows additional properties, so files written by newer 1.x versions still validate; readers keep what they do not understand. One-key unions (canvas object, fill, colour, resource, shadow) have the type identifier plus exactly one variant key; unrecognised variant keys are allowed. Mynote-only data lives under \"extensions\": {\"org.mynote\": {...}}.",
+  "description": "Every object of a known type carries \"type_identifier\": \"org.mynote.content.<name>\". Every object allows additional properties, so files written by newer 1.x versions still validate; readers keep what they do not understand. One-key unions (canvas object, fill, colour, resource, shadow) have the type identifier plus exactly one variant key; unrecognised variant keys are allowed. Mynote-only data lives under \"extensions\": {\"org.mynote\": {...}}; inside a union, put extensions (and any other extra keys) on the variant value, not on the one-key wrapper. Writers normalise type_identifier by position: on save every object at a known position gets the identifier for that position, whatever it was read with. The shadow variant is spelled dropShadow (camelCase) because that is the literal .keyx variant name.",
   "$ref": "#/$defs/presentation",
   "$defs": {
     "point": {
@@ -92,7 +92,10 @@
       "properties": {
         "type_identifier": { "const": "org.mynote.content.slide-object" },
         "id": { "type": "string" },
-        "source_kind": { "enum": ["user", "placeholder", "layout"] },
+        "source_kind": {
+          "description": "user, placeholder or layout in this version; newer versions may add others.",
+          "type": "string"
+        },
         "placeholder_info": { "$ref": "#/$defs/placeholder_info" },
         "is_visible": { "type": "boolean" },
         "object": { "$ref": "#/$defs/canvas_object" }
@@ -104,7 +107,10 @@
       "required": ["type_identifier", "type"],
       "properties": {
         "type_identifier": { "const": "org.mynote.content.placeholder-info" },
-        "type": { "enum": ["title", "body", "object", "slide_number"] }
+        "type": {
+          "description": "title, body, object or slide_number in this version; newer versions may add others.",
+          "type": "string"
+        }
       },
       "additionalProperties": true
     },

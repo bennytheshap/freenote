@@ -101,7 +101,8 @@ SourceKind sourceKindFromJson(Object? json) =>
 /// The whole document.
 ///
 /// JSON: `{"id", "slide_size": {"width", "height"}, "theme": {"name"},
-/// "stylesheet", "layouts", "slides"}`.
+/// "stylesheet", "layouts", "slides"}`. Other keys inside `slide_size` and
+/// `theme` are kept in [slideSizeUnknown] and [themeUnknown].
 ///
 /// [id] is always [kPresentationId], the id of the store's root node:
 /// [Presentation.fromJson] requires an `id` but normalises any value to it.
@@ -112,8 +113,12 @@ final class Presentation {
     Map<String, Object?> stylesheet = const {},
     List<SlideLayout> layouts = const [],
     List<Slide> slides = const [],
+    Map<String, Object?> slideSizeUnknown = const {},
+    Map<String, Object?> themeUnknown = const {},
     Map<String, Object?> unknown = const {},
-  }) : stylesheet = Map.unmodifiable(stylesheet),
+  }) : slideSizeUnknown = Map.unmodifiable(slideSizeUnknown),
+       themeUnknown = Map.unmodifiable(themeUnknown),
+       stylesheet = Map.unmodifiable(stylesheet),
        layouts = List.unmodifiable(layouts),
        slides = List.unmodifiable(slides),
        unknown = Map.unmodifiable(unknown);
@@ -121,14 +126,17 @@ final class Presentation {
   factory Presentation.fromJson(Object? json) {
     final r = PropReader(asMap(json, 'presentation'), 'presentation');
     r.need('id', (v) => v);
+    final (slideSize, slideSizeUnknown) =
+        r.read('slide_size', size2WithUnknownFromJson) ??
+        (kDefaultSlideSize, const <String, Object?>{});
+    final (themeName, themeUnknown) =
+        r.read('theme', themeFromJson) ??
+        (kDefaultThemeName, const <String, Object?>{});
     return Presentation(
-      slideSize: r.read('slide_size', size2FromJson) ?? kDefaultSlideSize,
-      themeName:
-          r.read(
-            'theme',
-            (v) => asString(field(asMap(v, 'theme'), 'name', 'theme'), 'name'),
-          ) ??
-          kDefaultThemeName,
+      slideSize: slideSize,
+      themeName: themeName,
+      slideSizeUnknown: slideSizeUnknown,
+      themeUnknown: themeUnknown,
       stylesheet: r.read('stylesheet', parseMap) ?? const {},
       layouts: r.need(
         'layouts',
@@ -146,6 +154,12 @@ final class Presentation {
   final Size2 slideSize;
   final String themeName;
 
+  /// Keys inside `slide_size` other than `width` and `height`.
+  final Map<String, Object?> slideSizeUnknown;
+
+  /// Keys inside `theme` other than `name`.
+  final Map<String, Object?> themeUnknown;
+
   /// Named paragraph/character styles; opaque JSON in this plan.
   final Map<String, Object?> stylesheet;
   final List<SlideLayout> layouts;
@@ -154,8 +168,8 @@ final class Presentation {
 
   Map<String, Object?> toJson() => {
     'id': id,
-    'slide_size': size2ToJson(slideSize),
-    'theme': {'name': themeName},
+    'slide_size': size2WithUnknownToJson(slideSize, slideSizeUnknown),
+    'theme': {...themeUnknown, 'name': themeName},
     'stylesheet': stylesheet,
     'layouts': [for (final l in layouts) l.toJson()],
     'slides': [for (final s in slides) s.toJson()],
@@ -167,6 +181,8 @@ final class Presentation {
       other is Presentation &&
       other.slideSize == slideSize &&
       other.themeName == themeName &&
+      sameUnknown(other.slideSizeUnknown, slideSizeUnknown) &&
+      sameUnknown(other.themeUnknown, themeUnknown) &&
       deepEquality.equals(other.stylesheet, stylesheet) &&
       deepEquality.equals(other.layouts, layouts) &&
       deepEquality.equals(other.slides, slides) &&
@@ -176,10 +192,30 @@ final class Presentation {
   int get hashCode => Object.hash(
     slideSize,
     themeName,
+    unknownHash(slideSizeUnknown),
+    unknownHash(themeUnknown),
     deepEquality.hash(stylesheet),
     deepEquality.hash(layouts),
     deepEquality.hash(slides),
     unknownHash(unknown),
+  );
+}
+
+/// The theme name and the other keys of a `theme` object.
+(String, Map<String, Object?>) themeFromJson(Object? json) {
+  final m = asMap(json, 'theme');
+  return (
+    asString(field(m, 'name', 'theme'), 'theme name'),
+    unknownOf(m, const {'name'}),
+  );
+}
+
+/// The placeholder type and the other keys of a `placeholder_info` object.
+(PlaceholderType, Map<String, Object?>) placeholderInfoFromJson(Object? json) {
+  final m = asMap(json, 'placeholder_info');
+  return (
+    PlaceholderType.fromJson(field(m, 'type', 'placeholder_info')),
+    unknownOf(m, const {'type'}),
   );
 }
 
@@ -316,10 +352,12 @@ final class Slide {
 /// metadata.
 ///
 /// JSON: `{"id", "source_kind", "placeholder_info": {"type"}?, "is_visible",
-/// "object": CanvasObject}`.
+/// "object": CanvasObject}`. Other keys inside `placeholder_info` are kept
+/// in [placeholderUnknown].
 ///
 /// In the store a slide object and its [object] share one node; [unknown]
-/// is kept there in the `slide_object_ext` register.
+/// is kept there in the `slide_object_ext` register and
+/// [placeholderUnknown] in `placeholder_ext`.
 final class SlideObject {
   SlideObject({
     required this.id,
@@ -327,20 +365,19 @@ final class SlideObject {
     this.placeholderType,
     this.isVisible = true,
     required this.object,
+    Map<String, Object?> placeholderUnknown = const {},
     Map<String, Object?> unknown = const {},
-  }) : unknown = Map.unmodifiable(unknown);
+  }) : placeholderUnknown = Map.unmodifiable(placeholderUnknown),
+       unknown = Map.unmodifiable(unknown);
 
   factory SlideObject.fromJson(Object? json) {
     final r = PropReader(asMap(json, 'slide object'), 'slide object');
+    final placeholder = r.read('placeholder_info', placeholderInfoFromJson);
     return SlideObject(
       id: r.need('id', parseString),
       sourceKind: r.read('source_kind', sourceKindFromJson) ?? SourceKind.user,
-      placeholderType: r.read(
-        'placeholder_info',
-        (v) => PlaceholderType.fromJson(
-          field(asMap(v, 'placeholder_info'), 'type', 'placeholder_info'),
-        ),
-      ),
+      placeholderType: placeholder?.$1,
+      placeholderUnknown: placeholder?.$2 ?? const {},
       isVisible: r.read('is_visible', parseBool) ?? true,
       object: r.need('object', CanvasObject.fromJson),
       unknown: r.unknown,
@@ -352,13 +389,17 @@ final class SlideObject {
   final PlaceholderType? placeholderType;
   final bool isVisible;
   final CanvasObject object;
+
+  /// Keys inside `placeholder_info` other than `type`. Written only with a
+  /// [placeholderType].
+  final Map<String, Object?> placeholderUnknown;
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
     'id': id,
     'source_kind': sourceKind.name,
     if (placeholderType case final type?)
-      'placeholder_info': {'type': type.jsonName},
+      'placeholder_info': {...placeholderUnknown, 'type': type.jsonName},
     'is_visible': isVisible,
     'object': object.toJson(),
     ...unknown,
@@ -372,6 +413,7 @@ final class SlideObject {
       other.placeholderType == placeholderType &&
       other.isVisible == isVisible &&
       other.object == object &&
+      sameUnknown(other.placeholderUnknown, placeholderUnknown) &&
       sameUnknown(other.unknown, unknown);
 
   @override
@@ -381,6 +423,7 @@ final class SlideObject {
     placeholderType,
     isVisible,
     object,
+    unknownHash(placeholderUnknown),
     unknownHash(unknown),
   );
 }
@@ -400,7 +443,7 @@ sealed class CanvasObject {
   factory CanvasObject.fromJson(Object? json) {
     final (variant, value) = oneKeyUnion(json, 'canvas object');
     if (!_knownVariants.contains(variant)) {
-      return UnknownObject(variant: variant, raw: asMap(value, variant));
+      return UnknownObject(variant: variant, raw: value);
     }
     final r = PropReader(asMap(value, variant), variant);
     final geometry =
@@ -690,21 +733,20 @@ final class Group extends CanvasObject {
 /// `{"chart": {…}}` from a newer 1.x file), kept so it is written back
 /// unchanged.
 ///
-/// JSON: `{variant: raw}`, exactly as read. In the store it is a node whose
-/// type is [variant] and whose props are the entries of [raw].
+/// JSON: `{variant: raw}`, exactly as read; [raw] may be any JSON value. In
+/// the store it is a node whose type is [variant], with [raw] in the
+/// `unknown_raw` register.
 ///
-/// [geometry], [opacity] and [locked] are read leniently from [raw] (with
-/// their usual defaults) so a UI can at least show where the object is;
-/// they are not written separately and [unknown] is always empty.
+/// When [raw] is an object, [geometry], [opacity] and [locked] are read
+/// leniently from it (with their usual defaults) so a UI can at least show
+/// where the object is; they are not written separately and [unknown] is
+/// always empty.
 final class UnknownObject extends CanvasObject {
-  factory UnknownObject({
-    required String variant,
-    required Map<String, Object?> raw,
-  }) {
-    final r = PropReader(raw, variant);
+  factory UnknownObject({required String variant, required Object? raw}) {
+    final r = PropReader(raw is Map<String, Object?> ? raw : const {}, variant);
     return UnknownObject._(
       variant,
-      Map.unmodifiable(raw),
+      raw,
       geometry:
           r.read('geometry', Geometry.fromJson) ??
           Geometry(position: (x: 0, y: 0), size: (width: 0, height: 0)),
@@ -724,14 +766,17 @@ final class UnknownObject extends CanvasObject {
   @override
   final String variant;
 
-  /// The variant's value exactly as read.
-  final Map<String, Object?> raw;
+  /// The variant's value exactly as read. Treat it as read-only.
+  final Object? raw;
+
+  /// [raw] when it is an object, otherwise empty. [toJson] writes [raw]
+  /// itself.
+  @override
+  Map<String, Object?> variantJson() =>
+      raw is Map<String, Object?> ? {...raw as Map<String, Object?>} : {};
 
   @override
-  Map<String, Object?> variantJson() => {...raw};
-
-  @override
-  Map<String, Object?> toJson() => {variant: variantJson()};
+  Map<String, Object?> toJson() => {variant: raw};
 
   @override
   bool operator ==(Object other) =>

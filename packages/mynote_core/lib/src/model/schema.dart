@@ -45,6 +45,10 @@ abstract final class Prop {
   // Presentation.
   static const slideSize = 'slide_size';
   static const themeName = 'theme_name';
+
+  /// Map: `Presentation.themeUnknown`. Written only when non-empty.
+  /// (`Presentation.slideSizeUnknown` lives inside the [slideSize] map.)
+  static const themeExt = 'theme_ext';
   static const stylesheet = 'stylesheet';
 
   // Layout and slide.
@@ -57,6 +61,9 @@ abstract final class Prop {
   // Every canvas object.
   static const sourceKind = 'source_kind';
   static const placeholderType = 'placeholder_type';
+
+  /// Map: `SlideObject.placeholderUnknown`. Written only when non-empty.
+  static const placeholderExt = 'placeholder_ext';
   static const isVisible = 'is_visible';
   static const position = 'position';
   static const size = 'size';
@@ -65,7 +72,9 @@ abstract final class Prop {
   static const locked = 'locked';
 
   /// Map: [Geometry.unknown] (geometry itself is split into [position],
-  /// [size] and [rotation]). Written only when non-empty.
+  /// [size] and [rotation]; [Geometry.positionUnknown] and
+  /// [Geometry.sizeUnknown] live inside those maps). Written only when
+  /// non-empty.
   static const geometryExt = 'geometry_ext';
 
   /// Map: `SlideObject.unknown` (a slide object shares its node with its
@@ -83,4 +92,9 @@ abstract final class Prop {
   static const resource = 'resource';
   static const mask = 'mask';
   static const description = 'description';
+
+  // Unknown canvas-object variant.
+
+  /// Any JSON: `UnknownObject.raw`, on a node whose type is the variant.
+  static const unknownRaw = 'unknown_raw';
 }

@@ -25,6 +25,17 @@ Vec2 vec2FromJson(Object? json) {
   );
 }
 
+/// A [Vec2] and the other keys of its JSON object (kept so newer files
+/// round-trip).
+(Vec2, Map<String, Object?>) vec2WithUnknownFromJson(Object? json) =>
+    (vec2FromJson(json), unknownOf(asMap(json, 'position'), const {'x', 'y'}));
+
+/// [v] as JSON, after the [unknown] keys it was read with.
+Map<String, Object?> vec2WithUnknownToJson(
+  Vec2 v,
+  Map<String, Object?> unknown,
+) => {...unknown, ...vec2ToJson(v)};
+
 Map<String, Object?> size2ToJson(Size2 s) => {
   'width': s.width,
   'height': s.height,
@@ -37,6 +48,19 @@ Size2 size2FromJson(Object? json) {
     height: asDouble(field(m, 'height', 'size'), 'height'),
   );
 }
+
+/// A [Size2] and the other keys of its JSON object (kept so newer files
+/// round-trip).
+(Size2, Map<String, Object?>) size2WithUnknownFromJson(Object? json) => (
+  size2FromJson(json),
+  unknownOf(asMap(json, 'size'), const {'width', 'height'}),
+);
+
+/// [s] as JSON, after the [unknown] keys it was read with.
+Map<String, Object?> size2WithUnknownToJson(
+  Size2 s,
+  Map<String, Object?> unknown,
+) => {...unknown, ...size2ToJson(s)};
 
 /// An sRGB colour; every channel is 0–1.
 ///
@@ -490,21 +514,34 @@ final class Shadow {
 ///
 /// JSON: `{"position": {"x", "y"}, "size": {"width", "height"}, "rotation"}`.
 /// In the store these are three registers, with [unknown] in a fourth
-/// (`geometry_ext`).
+/// (`geometry_ext`). Other keys inside `position` and `size` are kept in
+/// [positionUnknown] and [sizeUnknown] (and in the store inside the
+/// `position` and `size` registers).
 final class Geometry {
   Geometry({
     required this.position,
     required this.size,
     this.rotation = 0,
+    Map<String, Object?> positionUnknown = const {},
+    Map<String, Object?> sizeUnknown = const {},
     Map<String, Object?> unknown = const {},
-  }) : unknown = Map.unmodifiable(unknown);
+  }) : positionUnknown = Map.unmodifiable(positionUnknown),
+       sizeUnknown = Map.unmodifiable(sizeUnknown),
+       unknown = Map.unmodifiable(unknown);
 
   factory Geometry.fromJson(Object? json) {
     final r = PropReader(asMap(json, 'geometry'), 'geometry');
+    final (position, positionUnknown) = r.need(
+      'position',
+      vec2WithUnknownFromJson,
+    );
+    final (size, sizeUnknown) = r.need('size', size2WithUnknownFromJson);
     return Geometry(
-      position: r.need('position', vec2FromJson),
-      size: r.need('size', size2FromJson),
+      position: position,
+      size: size,
       rotation: r.read('rotation', parseDouble) ?? 0,
+      positionUnknown: positionUnknown,
+      sizeUnknown: sizeUnknown,
       unknown: r.unknown,
     );
   }
@@ -512,11 +549,17 @@ final class Geometry {
   final Vec2 position;
   final Size2 size;
   final double rotation;
+
+  /// Keys inside `position` other than `x` and `y`.
+  final Map<String, Object?> positionUnknown;
+
+  /// Keys inside `size` other than `width` and `height`.
+  final Map<String, Object?> sizeUnknown;
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    'position': vec2ToJson(position),
-    'size': size2ToJson(size),
+    'position': vec2WithUnknownToJson(position, positionUnknown),
+    'size': size2WithUnknownToJson(size, sizeUnknown),
     'rotation': rotation,
     ...unknown,
   };
@@ -527,11 +570,19 @@ final class Geometry {
       other.position == position &&
       other.size == size &&
       other.rotation == rotation &&
+      sameUnknown(other.positionUnknown, positionUnknown) &&
+      sameUnknown(other.sizeUnknown, sizeUnknown) &&
       sameUnknown(other.unknown, unknown);
 
   @override
-  int get hashCode =>
-      Object.hash(position, size, rotation, unknownHash(unknown));
+  int get hashCode => Object.hash(
+    position,
+    size,
+    rotation,
+    unknownHash(positionUnknown),
+    unknownHash(sizeUnknown),
+    unknownHash(unknown),
+  );
 
   @override
   String toString() => 'Geometry($position, $size, $rotation)';

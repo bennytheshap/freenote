@@ -12,14 +12,17 @@ import 'values.dart';
 /// field's default. [Geometry.unknown] and [SlideObject.unknown] go into the
 /// `geometry_ext` and `slide_object_ext` registers when non-empty. An
 /// [UnknownObject] becomes a node whose type is its variant, with its slide
-/// object props and the entries of [UnknownObject.raw] as props.
+/// object props and [UnknownObject.raw] in the `unknown_raw` register.
+/// `themeUnknown` and `placeholderUnknown` go into `theme_ext` and
+/// `placeholder_ext`; the other nested unknowns stay inside their maps.
 void seedPresentation(TxBuilder tx, Presentation p) {
   tx.create(
     NodeType.presentation,
     id: kPresentationId,
     props: {
-      Prop.slideSize: size2ToJson(p.slideSize),
+      Prop.slideSize: size2WithUnknownToJson(p.slideSize, p.slideSizeUnknown),
       Prop.themeName: p.themeName,
+      if (p.themeUnknown.isNotEmpty) Prop.themeExt: p.themeUnknown,
       Prop.stylesheet: p.stylesheet,
       ...p.unknown,
     },
@@ -67,17 +70,18 @@ void _seedObjects(
     final slideObjectProps = {
       Prop.sourceKind: o.sourceKind.name,
       Prop.placeholderType: ?o.placeholderType?.jsonName,
+      if (o.placeholderType != null && o.placeholderUnknown.isNotEmpty)
+        Prop.placeholderExt: o.placeholderUnknown,
       Prop.isVisible: o.isVisible,
       if (o.unknown.isNotEmpty) Prop.slideObjectExt: o.unknown,
     };
     if (c is UnknownObject) {
-      // The raw entries are the node's props, as they were in the file.
       tx.create(
         c.variant,
         id: o.id,
         parent: parent,
         list: list,
-        props: {...slideObjectProps, ...c.raw},
+        props: {...slideObjectProps, Prop.unknownRaw: c.raw},
       );
       continue;
     }
@@ -121,8 +125,14 @@ void _seedObjects(
       list: list,
       props: {
         ...slideObjectProps,
-        Prop.position: vec2ToJson(c.geometry.position),
-        Prop.size: size2ToJson(c.geometry.size),
+        Prop.position: vec2WithUnknownToJson(
+          c.geometry.position,
+          c.geometry.positionUnknown,
+        ),
+        Prop.size: size2WithUnknownToJson(
+          c.geometry.size,
+          c.geometry.sizeUnknown,
+        ),
         Prop.rotation: c.geometry.rotation,
         Prop.opacity: c.opacity,
         Prop.locked: c.locked,
