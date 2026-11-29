@@ -61,7 +61,8 @@ final class ImageInserter {
     var inserted = 0;
     try {
       final s = session();
-      if (s != null && canInsert()) {
+      final targetSlide = s?.focusedSlide;
+      if (s != null && targetSlide != null && canInsert()) {
         final ready = <(String, Uint8List, ImageInfo)>[];
         for (final file in files) {
           try {
@@ -74,7 +75,10 @@ final class ImageInserter {
             failures.add((file.name, _describe(e)));
           }
         }
-        if (ready.isNotEmpty && identical(session(), s) && canInsert()) {
+        if (ready.isNotEmpty &&
+            identical(session(), s) &&
+            s.focusedSlide == targetSlide &&
+            canInsert()) {
           try {
             final items = [
               for (final (name, bytes, info) in ready)

@@ -1,8 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freenote/app/app_state.dart';
+import 'package:freenote/app/scope.dart';
 import 'package:freenote/app/theme.dart';
 import 'package:freenote/canvas/fill_paint.dart';
+import 'package:freenote/document/document_io.dart';
+import 'package:freenote/document/document_session.dart';
+import 'package:freenote/document/slide_commands.dart';
+import 'package:freenote/shell/alerts.dart';
 import 'package:freenote/shell/canvas/slide_view.dart';
 import 'package:freenote/shell/inspector/fields.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -302,4 +310,89 @@ void main() {
     await t.pump();
     expect(committed, [250.0]);
   });
+
+  testWidgets(
+    'unmount commit is skipped when session swaps before/as it unmounts',
+    (t) async {
+      final keep = Completer<KeepChoice>();
+      final alerts = _CompleterAlerts(keep);
+      final s1 = DocumentSession.untitled()..newSlide();
+      final app = AppState.forTest(s1, services: AppServices(alerts: alerts));
+      addTearDown(app.dispose);
+
+      final committed = <double>[];
+      const key = Key('num_swap');
+
+      await t.pumpWidget(
+        MacosApp(
+          theme: FreenoteTheme.light(),
+          home: FreenoteScope(
+            state: app,
+            child: Center(
+              child: SizedBox(
+                width: 200,
+                child: Builder(
+                  builder: (context) {
+                    final scoped = FreenoteScope.of(context);
+                    final s = scoped.session;
+                    if (!identical(s, s1)) return const SizedBox();
+                    return NumberField(
+                      key: key,
+                      value: 10,
+                      onCommit: (v) {
+                        committed.add(v);
+                        // Mirrors inspector panels capturing the old session or
+                        // writing via app.session: either would fail/bleed if run.
+                        s1.newSlide();
+                        scoped.session?.newSlide();
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+
+      // Start newDocument, pausing at the Keep sheet so editors.flushAll() has
+      // already run before the user edits the field.
+      final swapping = app.newDocument();
+      await t.pump();
+
+      await t.enterText(find.byKey(key), '250');
+      expect(committed, isEmpty);
+
+      // Completing with delete swaps app.session to s2, disposes s1, and
+      // triggers FreenoteScope rebuild to unmount NumberField.
+      keep.complete(KeepChoice.delete);
+      await swapping;
+      final s2 = app.session!;
+      expect(s2, isNot(same(s1)));
+      final s2Slides = s2.presentation.slides.length;
+
+      await t.pump();
+      expect(find.byKey(key), findsNothing);
+      expect(committed, isEmpty);
+      expect(s2.presentation.slides.length, s2Slides);
+      expect(t.takeException(), isNull);
+    },
+  );
+}
+
+final class _CompleterAlerts implements AlertPresenter {
+  _CompleterAlerts(this.keep);
+  final Completer<KeepChoice> keep;
+
+  @override
+  Future<void> error(DocumentIoException e) async {}
+  @override
+  Future<void> notFound(String displayName) async {}
+  @override
+  Future<void> fidelity(String fileName, core.FidelityReport r) async {}
+  @override
+  Future<void> message(String title, String detail) async {}
+  @override
+  Future<KeepChoice> keepNewPresentation() => keep.future;
 }

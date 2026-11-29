@@ -552,5 +552,64 @@ void main() {
       expect(after[1], near(before[1]));
       expect(after[2], near(before[2]));
     });
+
+    test('flipped and rotated at 30 degrees: crop resize and pan', () {
+      final g = geo(100, 100, 200, 100, rotation: 30, flipH: true, flipV: true);
+      final c = core.CropRect(left: 0.2, top: 0.1, width: 0.5, height: 0.5);
+      final box = Size(g.size.width, g.size.height); // fullW = 400, fullH = 200
+      const start = Offset(150, 150);
+
+      // Drag visually right 40 and down 20 along the 30-degree rotated object axes.
+      final rad = 30 * math.pi / 180;
+      final cos30 = math.cos(rad);
+      final sin30 = math.sin(rad);
+      final slideEnd =
+          start + Offset(40 * cos30 + 20 * sin30, -40 * sin30 + 20 * cos30);
+      final localDelta = toObjectSpace(g, slideEnd) - toObjectSpace(g, start);
+      expect(localDelta, near(const Offset(40, 20)));
+
+      // Resize visual topLeft inward: with flipH + flipV, trims source right/bottom.
+      final resized = resizeCrop(
+        c,
+        Handle.topLeft,
+        localDelta,
+        box,
+        flipHorizontal: g.flipHorizontal,
+        flipVertical: g.flipVertical,
+      );
+      expect(resized.left, closeTo(0.2, 1e-9));
+      expect(resized.top, closeTo(0.1, 1e-9));
+      expect(resized.width, closeTo(0.4, 1e-9));
+      expect(resized.height, closeTo(0.4, 1e-9));
+
+      final ng = cropFrameGeometry(g, c, resized);
+      expect(ng.rotation, 30);
+      expect(ng.flipHorizontal, isTrue);
+      expect(ng.flipVertical, isTrue);
+      // Visual bottomRight corner (corner 2) stays fixed on the slide.
+      expect(objectCorners(ng)[2], near(objectCorners(g)[2]));
+      // Full uncropped image geometry stays fixed on the slide.
+      final fullBefore = fullImageGeometry(g, c);
+      final fullAfter = fullImageGeometry(ng, resized);
+      expect(fullAfter.position.x, closeTo(fullBefore.position.x, 1e-9));
+      expect(fullAfter.position.y, closeTo(fullBefore.position.y, 1e-9));
+      expect(fullAfter.size.width, closeTo(fullBefore.size.width, 1e-9));
+      expect(fullAfter.size.height, closeTo(fullBefore.size.height, 1e-9));
+      expect(fullAfter.rotation, 30);
+
+      // Pan visually right 40 and down 20 at 30 degrees with flipH + flipV:
+      // reveals more of the source's right and bottom (left and top increase).
+      final panned = panCrop(
+        c,
+        localDelta,
+        box,
+        flipHorizontal: g.flipHorizontal,
+        flipVertical: g.flipVertical,
+      );
+      expect(panned.left, closeTo(0.3, 1e-9));
+      expect(panned.top, closeTo(0.2, 1e-9));
+      expect(panned.width, closeTo(0.5, 1e-9));
+      expect(panned.height, closeTo(0.5, 1e-9));
+    });
   });
 }

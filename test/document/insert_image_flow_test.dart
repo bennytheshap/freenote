@@ -9,6 +9,7 @@ import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/file_dialogs.dart';
 import 'package:freenote/document/image_inserter.dart';
 import 'package:freenote/document/selection.dart';
+import 'package:freenote/document/slide_commands.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 
 import '../support/fakes.dart';
@@ -202,6 +203,32 @@ void main() {
       expect(current!.media, isEmpty);
       expect(contents(current!), isEmpty);
     });
+
+    testWidgets(
+      'switching slides while reading inserts nothing and adds no orphan media',
+      (t) async {
+        final s = current!;
+        final slide1 = s.focusedSlide!;
+        s.newSlide();
+        final slide2 = s.focusedSlide!;
+        expect(slide2, isNot(slide1));
+        s.select(SlideSelection([slide1]));
+
+        final file = PickedImage.lazy(
+          'dot.png',
+          read: () async {
+            s.select(SlideSelection([slide2]));
+            return kTinyPng;
+          },
+        );
+        final r = await t.runAsync(() => inserter.insertFiles([file]));
+        expect(r!.inserted, 0);
+        expect(r.failures, isEmpty);
+        expect(s.media, isEmpty);
+        expect(s.presentation.slides[0].contents, isEmpty);
+        expect(s.presentation.slides[1].contents, isEmpty);
+      },
+    );
 
     testWidgets('unsupported extensions are reported when required', (t) async {
       final r = await t.runAsync(

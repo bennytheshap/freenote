@@ -11,6 +11,7 @@ import '../../app/editor_flush.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../canvas/fill_paint.dart';
+import '../../document/document_session.dart';
 
 /// Formats [value] with up to [decimals] fractional digits (trimming trailing
 /// zeroes after the decimal point), or `''` when null or non-finite.
@@ -83,6 +84,7 @@ class _NumberFieldState extends State<NumberField> {
   late final String _flushKey = 'inspector_number_${identityHashCode(this)}';
   EditorFlush? _editors;
   AppState? _app;
+  DocumentSession? _session;
   bool _dirty = false;
 
   String _formatted() => widget.mixed || widget.value == null
@@ -101,7 +103,13 @@ class _NumberFieldState extends State<NumberField> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = context.getInheritedWidgetOfExactType<FreenoteScope>();
+    final prevApp = _app;
     _app = scope?.notifier;
+    if (!identical(_app, prevApp)) {
+      _session = _app?.session;
+    } else {
+      _session ??= _app?.session;
+    }
     final editors = _app?.editors;
     if (!identical(_editors, editors)) {
       _editors?.unregister(_flushKey, ifCurrent: _flush);
@@ -115,6 +123,11 @@ class _NumberFieldState extends State<NumberField> {
   @override
   void didUpdateWidget(NumberField old) {
     super.didUpdateWidget(old);
+    if (_app != null && !identical(_app!.session, _session)) {
+      _session = _app!.session;
+      _syncText();
+      return;
+    }
     // Typed text survives rebuilds; otherwise show what the store holds.
     if (!_dirty || !_focus.hasFocus) _syncText();
   }
@@ -129,8 +142,8 @@ class _NumberFieldState extends State<NumberField> {
       final value = _valueOf(_controller.text);
       final commit = widget.onCommit;
       final app = _app;
-      final session = app?.session;
-      if (value != null) {
+      final session = _session;
+      if (value != null && (app == null || identical(app.session, session))) {
         scheduleMicrotask(() {
           if (app != null && !identical(app.session, session)) return;
           commit(value);

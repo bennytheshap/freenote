@@ -109,8 +109,10 @@ final class AppState extends ChangeNotifier {
   /// save, close, quit and session swaps.
   final EditorFlush editors = EditorFlush();
 
+  MediaImages _images = MediaImages();
+
   /// The decoded-image cache shared by the canvas and the thumbnails.
-  final MediaImages images = MediaImages();
+  MediaImages get images => _images;
 
   /// The object clipboard. One per app; it outlives session swaps, so
   /// objects copied in one document paste into the next.
@@ -244,6 +246,8 @@ final class AppState extends ChangeNotifier {
     old?.removeListener(_onSession);
     _session = next;
     _cropObject = null;
+    _images.clear();
+    _images = MediaImages();
     next?.addListener(_onSession);
     final auto = services.autosaver;
     if (next == null) {
@@ -687,6 +691,7 @@ final class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _session?.removeListener(_onSession);
+    _images.clear();
     services.autosaver?.dispose();
     super.dispose();
   }

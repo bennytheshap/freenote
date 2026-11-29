@@ -216,4 +216,60 @@ void main() {
       expect(log, contains('flush'));
     });
   });
+
+  testWidgets('session swap replaces and clears images cache; dispose clears', (
+    t,
+  ) async {
+    // Two distinct valid 1x1 PNGs of the exact same byte length (68 bytes).
+    // If AppState.images is not cleared/replaced on swap, deck B renders deck A's pixel.
+    final redPng = kTinyPng;
+    final greenPng = Uint8List.fromList(const [
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, //
+      1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65,
+      84, 120, 156, 99, 96, 248, 207, 240, 31, 0, 4, 1, 1, 255, 113, 235, 71,
+      229, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]);
+    expect(greenPng.length, redPng.length);
+
+    await t.runAsync(() async {
+      final s1 = DocumentSession.untitled();
+      s1.addMedia('pic.png', redPng);
+      final app = AppState.forTest(
+        s1,
+        services: AppServices(
+          io: DocumentIo(write: (path, bytes) async {}),
+          dialogs: dialogs,
+          alerts: alerts,
+        ),
+      );
+      final firstImages = app.images;
+      final res = core.Resource.indirect('pic.png');
+      final img1 = await firstImages.load(res, (id) => app.session!.media[id]);
+      expect(img1, isNotNull);
+
+      // Allow newDocument to discard s1 (addMedia edited s1).
+      alerts.keepAnswers.add(KeepChoice.delete);
+      await app.newDocument();
+      final s2 = app.session!;
+      expect(s2, isNot(same(s1)));
+      s2.addMedia('pic.png', greenPng);
+
+      final secondImages = app.images;
+      expect(identical(secondImages, firstImages), isFalse);
+      final img2 = await secondImages.load(res, (id) => s2.media[id]);
+      expect(img2, isNotNull);
+      expect(identical(img1, img2), isFalse);
+      final px2 = await img2!.toByteData();
+      expect(px2!.getUint32(0), 0x00FF00FF); // green from s2, not red from s1
+
+      // The old MediaImages instance was also cleared on swap.
+      final oldReloaded = await firstImages.load(res, (_) => redPng);
+      expect(identical(img1, oldReloaded), isFalse);
+
+      // dispose clears the active cache too.
+      app.dispose();
+      final afterDispose = await secondImages.load(res, (_) => greenPng);
+      expect(identical(img2, afterDispose), isFalse);
+    });
+  });
 }

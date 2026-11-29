@@ -614,4 +614,201 @@ void main() {
       expect(g.geometry.size.width, 900);
     });
   });
+
+  group('Cmd+B/I/U via setTextProps', () {
+    core.Text sized(double size, [String text = 'Hello']) => core.Text([
+      core.Paragraph(core.ParagraphProperties(), [
+        core.TextRun(text, core.CharacterProperties(fontSize: size)),
+      ]),
+    ]);
+
+    double grown(core.Text text, double width) =>
+        measureTextHeight(text, width).clamp(kMinObjectSize, double.infinity);
+
+    test('whole-object Cmd+B/I/U uses one undo step, refits auto-grow textbox and '
+        'enclosing group, leaves autoGrow == false and shapes unchanged', () {
+      final s = DocumentSession.untitled();
+      final slideId = s.presentation.slides.single.id;
+      s.edit('Seed', (tx) {
+        core.seedObject(
+          tx,
+          slideId,
+          core.ListName.contents,
+          core.SlideObject(
+            id: 'g',
+            object: core.Group(
+              geometry: core.Geometry(
+                position: (x: 100, y: 100),
+                size: (width: 900, height: 120),
+              ),
+              children: [
+                core.SlideObject(
+                  id: 'tbAuto',
+                  object: core.Textbox(
+                    // Stale height smaller than measured height triggers refit.
+                    geometry: core.Geometry(
+                      position: (x: 100, y: 100),
+                      size: (width: 400, height: 40),
+                    ),
+                    text: sized(96),
+                  ),
+                ),
+                core.SlideObject(
+                  id: 'r',
+                  object: core.ShapeObject(
+                    geometry: _geo(600),
+                    path: core.ShapePath('rectangle', const {}),
+                    text: sized(96),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          freshIds: false,
+        );
+        core.seedObject(
+          tx,
+          slideId,
+          core.ListName.contents,
+          core.SlideObject(
+            id: 'tbFixed',
+            object: core.Textbox(
+              geometry: core.Geometry(
+                position: (x: 100, y: 400),
+                size: (width: 400, height: 40),
+              ),
+              text: sized(96),
+              autoGrow: false,
+            ),
+          ),
+          freshIds: false,
+        );
+      });
+
+      s.select(ObjectSelection(slideId, {'g', 'tbFixed'}));
+      final cmds = FreenoteCommands(AppState.forTest(s));
+      final beforeBold = s.presentation;
+      final rev = s.revision;
+
+      cmds.run(CommandId.bold);
+      expect(s.revision, rev + 1);
+      expect(s.undo.undoLabel, 'Bold');
+
+      final tbAuto = _tb(s, 'tbAuto');
+      final h = grown(tbAuto.text, 400);
+      expect(h, greaterThan(120));
+      expect(tbAuto.geometry.size.height, closeTo(h, 1e-6));
+      final g = core.locateObject(s.presentation, 'g')!.object.object;
+      expect(g.geometry.size.height, closeTo(h, 1e-6));
+      expect(_tb(s, 'tbFixed').geometry.size.height, 40);
+      final sh = core.locateObject(s.presentation, 'r')!.object.object;
+      expect(sh.geometry.size.height, 120);
+
+      s.undoLast();
+      expect(s.presentation, beforeBold);
+
+      cmds.run(CommandId.italic);
+      expect(s.undo.undoLabel, 'Italic');
+      expect(_tb(s, 'tbAuto').geometry.size.height, closeTo(h, 1e-6));
+      s.undoLast();
+
+      cmds.run(CommandId.underline);
+      expect(s.undo.undoLabel, 'Underline');
+      expect(_tb(s, 'tbAuto').geometry.size.height, closeTo(h, 1e-6));
+    });
+
+    test('skips locked object and locked-group child', () {
+      final s = DocumentSession.untitled();
+      final slideId = s.presentation.slides.single.id;
+      s.edit('Seed', (tx) {
+        core.seedObject(
+          tx,
+          slideId,
+          core.ListName.contents,
+          core.SlideObject(
+            id: 'lockedTb',
+            object: core.Textbox(
+              geometry: _geo(0),
+              locked: true,
+              text: sized(18, 'Locked'),
+            ),
+          ),
+          freshIds: false,
+        );
+        core.seedObject(
+          tx,
+          slideId,
+          core.ListName.contents,
+          core.SlideObject(
+            id: 'lockedGrp',
+            object: core.Group(
+              geometry: _geo(500),
+              locked: true,
+              children: [
+                core.SlideObject(
+                  id: 'childTb',
+                  object: core.Textbox(
+                    geometry: _geo(500),
+                    text: sized(18, 'Child'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          freshIds: false,
+        );
+      });
+
+      s.select(ObjectSelection(slideId, {'lockedTb', 'childTb'}));
+      final rev = s.revision;
+      final before = s.presentation;
+      FreenoteCommands(AppState.forTest(s)).run(CommandId.bold);
+      expect(s.revision, rev);
+      expect(s.presentation, before);
+    });
+
+    testWidgets('editor-open Cmd+B/I/U writes no store edit', (t) async {
+      final s = _sessionWith([
+        core.Textbox(geometry: _geo(), text: core.Text.fromPlainText('Hello')),
+      ]);
+      final slide = s.presentation.slides.single;
+      final id = slide.contents.single.id;
+      s.select(ObjectSelection(slide.id, {id}));
+      final app = AppState.forTest(s);
+      final edit = TextEditSession(session: s, object: id, slide: slide.id);
+      addTearDown(edit.dispose);
+      await t.pumpWidget(
+        MacosApp(
+          theme: FreenoteTheme.light(),
+          home: Focus(focusNode: edit.focusNode, child: const SizedBox()),
+        ),
+      );
+      edit.focusNode.requestFocus();
+      await t.pump();
+      expect(edit.focusNode.hasFocus, isTrue);
+      edit.controller.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 2,
+      );
+      app.textEdit = edit;
+      final cmds = FreenoteCommands(app);
+      final rev = s.revision;
+
+      cmds.run(CommandId.bold);
+      cmds.run(CommandId.italic);
+      cmds.run(CommandId.underline);
+
+      expect(s.revision, rev);
+      final props = edit.controller
+          .toText()
+          .paragraphs
+          .single
+          .runs
+          .first
+          .properties;
+      expect(props.bold, isTrue);
+      expect(props.italic, isTrue);
+      expect(props.underline, isTrue);
+    });
+  });
 }

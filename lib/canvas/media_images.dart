@@ -43,6 +43,9 @@ final class MediaImages {
     _cache.removeWhere((k, _) => k.startsWith(prefix));
   }
 
+  /// Drops every cached image.
+  void clear() => _cache.clear();
+
   static const _indirect = 'i\u0000';
 
   static Future<ui.Image?> _decode(Uint8List bytes) async {

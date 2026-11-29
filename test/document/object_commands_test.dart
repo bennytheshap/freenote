@@ -576,6 +576,52 @@ void main() {
       // span 0..600, heights 250, gap 175.
       expect(geoOf(s, 'b'), geo(y: 275, h: 50));
     });
+
+    test('alignSelected repairs zero-size objects instead of throwing', () {
+      final s = sessionWith(
+        oneSlide([
+          rect('b', geo(x: 0, y: 0, w: 100, h: 100)),
+          rect('hLine', geo(x: 100, y: 100, w: 300, h: 0)),
+          rect('vLine', geo(x: 250, y: 50, w: 0, h: 200)),
+        ]),
+      );
+      sel(s, ['b', 'hLine']);
+      s.alignSelected(ObjectAlign.top);
+      expect(geoOf(s, 'hLine').position, (x: 100.0, y: 0.0));
+      expect(geoOf(s, 'hLine').size, (width: 300.0, height: kMinObjectSize));
+
+      sel(s, ['vLine']);
+      s.alignSelected(ObjectAlign.centerH);
+      expect(geoOf(s, 'vLine').position.x, closeTo(960.0, 1e-9));
+      expect(geoOf(s, 'vLine').size, (width: kMinObjectSize, height: 200.0));
+    });
+
+    test('distributeSelected repairs zero-size objects instead of throwing', () {
+      final s = sessionWith(
+        oneSlide([
+          rect('a', geo(x: 0, y: 0, w: 100, h: 100)),
+          rect('hLine', geo(x: 0, y: 120, w: 200, h: 0)),
+          rect('c', geo(x: 0, y: 500, w: 100, h: 100)),
+        ]),
+      );
+      sel(s, ['a', 'hLine', 'c']);
+      s.distributeSelected(Axis.vertical);
+      // span 0..600, heights 100 + 0 + 100 = 200, gap 200 -> hLine top at 300.
+      expect(geoOf(s, 'hLine').position, (x: 0.0, y: 300.0));
+      expect(geoOf(s, 'hLine').size, (width: 200.0, height: kMinObjectSize));
+
+      final s2 = sessionWith(
+        oneSlide([
+          rect('a', geo(x: 0, y: 0, w: 100, h: 100)),
+          rect('vLine', geo(x: 120, y: 0, w: 0, h: 100)),
+          rect('c', geo(x: 500, y: 0, w: 100, h: 100)),
+        ]),
+      );
+      sel(s2, ['a', 'vLine', 'c']);
+      s2.distributeSelected(Axis.horizontal);
+      expect(geoOf(s2, 'vLine').position, (x: 300.0, y: 0.0));
+      expect(geoOf(s2, 'vLine').size, (width: kMinObjectSize, height: 100.0));
+    });
   });
 
   group('group and ungroup', () {
@@ -863,6 +909,148 @@ void main() {
         throwsArgumentError,
       );
       expect(s.revision, rev);
+    });
+  });
+
+  group('setTextProps', () {
+    core.Text sized(double size, [String text = 'Grow me']) => core.Text([
+      core.Paragraph(core.ParagraphProperties(), [
+        core.TextRun(text, core.CharacterProperties(fontSize: size)),
+      ]),
+    ]);
+
+    double grown(core.Text text, double width) =>
+        measureTextHeight(text, width).clamp(kMinObjectSize, double.infinity);
+
+    test('refits auto-grow textbox and enclosing groups in one undo step; '
+        'keeps autoGrow == false and shape geometry unchanged', () {
+      final s = sessionWith(
+        oneSlide([
+          groupOf('og', [
+            groupOf('ig', [
+              slideObject(
+                'tbAuto',
+                core.Textbox(
+                  geometry: geo(x: 100, y: 100, w: 400, h: 120),
+                  text: sized(18),
+                ),
+              ),
+              rect('igSibling', geo(x: 520, y: 100, w: 100, h: 120)),
+            ]),
+            slideObject(
+              'tbFixed',
+              core.Textbox(
+                geometry: geo(x: 100, y: 300, w: 400, h: 120),
+                text: sized(18),
+                autoGrow: false,
+              ),
+            ),
+            slideObject(
+              'shText',
+              core.ShapeObject(
+                geometry: geo(x: 600, y: 300, w: 200, h: 120),
+                path: core.ShapePath('rectangle', const {}),
+                text: sized(18),
+              ),
+            ),
+          ]),
+        ]),
+      );
+      final before = s.presentation;
+      final rev = s.revision;
+      final big = sized(96);
+
+      s.setTextProps('Font Size', {
+        'tbAuto',
+        'tbFixed',
+        'shText',
+      }, (_) => {core.Prop.text: big.toJson()});
+
+      expect(s.revision, rev + 1);
+      final expectedH = grown(big, 400);
+      expect(expectedH, greaterThan(120));
+      expect(geoOf(s, 'tbAuto').position, (x: 100.0, y: 100.0));
+      expect(geoOf(s, 'tbAuto').size, (width: 400.0, height: expectedH));
+      expect(geoOf(s, 'ig').size.height, closeTo(expectedH, 1e-6));
+      expect(geoOf(s, 'og').size.height, closeTo(320.0, 1e-6));
+      expect(geoOf(s, 'tbFixed'), geo(x: 100, y: 300, w: 400, h: 120));
+      expect(geoOf(s, 'shText'), geo(x: 600, y: 300, w: 200, h: 120));
+
+      expectOneStep(s, before, 'Font Size');
+    });
+
+    test('skips locked object and locked-group child', () {
+      final s = sessionWith(
+        oneSlide([
+          slideObject(
+            'lockedTb',
+            core.Textbox(
+              geometry: geo(x: 0, y: 0, w: 400, h: 100),
+              locked: true,
+              text: sized(18),
+            ),
+          ),
+          groupOf('lockedGrp', [
+            slideObject(
+              'childTb',
+              core.Textbox(
+                geometry: geo(x: 100, y: 100, w: 400, h: 100),
+                text: sized(18),
+              ),
+            ),
+          ], locked: true),
+        ]),
+      );
+      final before = s.presentation;
+      final rev = s.revision;
+      s.setTextProps('Font Size', {
+        'lockedTb',
+        'childTb',
+      }, (_) => {core.Prop.text: sized(72).toJson()});
+      expect(s.revision, rev);
+      expect(s.presentation, before);
+    });
+
+    test('rejects non-finite fontSize and lineSpacing without writing', () {
+      final s = sessionWith(
+        oneSlide([
+          slideObject(
+            'tb',
+            core.Textbox(
+              geometry: geo(x: 0, y: 0, w: 400, h: 100),
+              text: sized(18),
+            ),
+          ),
+        ]),
+      );
+      final before = s.presentation;
+      final rev = s.revision;
+
+      final badFont = core.Text([
+        core.Paragraph(core.ParagraphProperties(), [
+          core.TextRun('X', core.CharacterProperties(fontSize: double.nan)),
+        ]),
+      ]);
+      final badSpacing = core.Text([
+        core.Paragraph(core.ParagraphProperties(lineSpacing: double.infinity), [
+          core.TextRun('X', core.CharacterProperties()),
+        ]),
+      ]);
+
+      expect(
+        () => s.setTextProps('Font Size', {
+          'tb',
+        }, (_) => {core.Prop.text: badFont.toJson()}),
+        throwsArgumentError,
+      );
+      expect(
+        () => s.setTextProps('Line Spacing', {
+          'tb',
+        }, (_) => {core.Prop.text: badSpacing.toJson()}),
+        throwsArgumentError,
+      );
+      expect(s.revision, rev);
+      expect(s.presentation, before);
     });
   });
 }

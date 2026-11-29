@@ -66,4 +66,24 @@ void main() {
       expect(identical(img, await images.load(b64, (_) => null)), isTrue);
     });
   });
+
+  testWidgets('clear drops every cached image', (t) async {
+    await t.runAsync(() async {
+      final images = MediaImages();
+      final indirect = core.Resource.indirect('a.png');
+      final b64 = core.Resource.base64(base64Encode(kTinyPng));
+
+      final firstIndirect = await images.load(indirect, (_) => kTinyPng);
+      final firstB64 = await images.load(b64, (_) => null);
+      expect(firstIndirect, isNotNull);
+      expect(firstB64, isNotNull);
+
+      images.clear();
+
+      final secondIndirect = await images.load(indirect, (_) => kTinyPng);
+      final secondB64 = await images.load(b64, (_) => null);
+      expect(identical(firstIndirect, secondIndirect), isFalse);
+      expect(identical(firstB64, secondB64), isFalse);
+    });
+  });
 }

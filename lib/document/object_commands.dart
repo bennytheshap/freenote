@@ -238,7 +238,9 @@ extension ObjectCommands on DocumentSession {
         ObjectAlign.bottom => (0.0, ref.bottom - r.bottom),
       };
       if (dx.abs() < _epsilon && dy.abs() < _epsilon) continue;
-      moved[l.object.id] = _shift(g, dx, dy);
+      if (repairedSize(_shift(g, dx, dy)) case final next?) {
+        moved[l.object.id] = next;
+      }
     }
     if (moved.isEmpty) return;
     setGeometry(moved, label: 'Align Objects');
@@ -271,7 +273,10 @@ extension ObjectCommands on DocumentSession {
       final delta = cursor - start(r);
       if (delta.abs() >= _epsilon) {
         final g = l.object.object.geometry;
-        moved[l.object.id] = h ? _shift(g, delta, 0) : _shift(g, 0, delta);
+        if (repairedSize(h ? _shift(g, delta, 0) : _shift(g, 0, delta))
+            case final next?) {
+          moved[l.object.id] = next;
+        }
       }
       cursor += length(r) + gap;
     }
