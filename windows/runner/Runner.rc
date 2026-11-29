@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "mynote" "\0"
+            VALUE "CompanyName", "org.getdown" "\0"
+            VALUE "FileDescription", "freenote" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "mynote" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "mynote.exe" "\0"
-            VALUE "ProductName", "mynote" "\0"
+            VALUE "InternalName", "freenote" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 org.getdown. All rights reserved." "\0"
+            VALUE "OriginalFilename", "freenote.exe" "\0"
+            VALUE "ProductName", "freenote" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

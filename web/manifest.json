@@ -1,6 +1,6 @@
 {
-    "name": "mynote",
-    "short_name": "mynote",
+    "name": "freenote",
+    "short_name": "freenote",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

@@ -1,4 +1,4 @@
-name: mynote
+name: freenote
 description: "A new Flutter project."
 publish_to: 'none'
 version: 0.1.0+1
@@ -7,7 +7,7 @@ environment:
   sdk: ^3.14.0
 
 workspace:
-  - packages/mynote_core
+  - packages/freenote_core
 
 dependencies:
   flutter:

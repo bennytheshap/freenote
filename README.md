@@ -1,3 +1,3 @@
-# mynote
+# freenote
 
 A new Flutter project.

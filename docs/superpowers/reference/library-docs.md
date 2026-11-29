@@ -3,7 +3,7 @@
 These notes were gathered on 2026-11-28 from Context7 and from the installed
 package sources. Versions match `pubspec.lock`.
 
-## archive 4.7.1 (MIT): `.mynote` ZIP
+## archive 4.7.1 (MIT): `.freenote` ZIP
 
 Context7 has no entry for this package. Source:
 `~/.pub-cache/hosted/pub.dev/archive-4.7.1`.
@@ -22,7 +22,7 @@ Context7 has no entry for this package. Source:
 **Decoding**
 
 - `ZipDecoder().decodeBytes(bytes)` returns an `Archive`. It throws on a bad
-  ZIP, and the caller must wrap that in `MynoteFormatException`.
+  ZIP, and the caller must wrap that in `FreenoteFormatException`.
 
 **Reading entries**
 
