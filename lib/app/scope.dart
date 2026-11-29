@@ -1,22 +1,52 @@
 import 'package:flutter/widgets.dart';
 
+import '../document/autosave.dart';
 import '../document/document_io.dart';
 import '../document/file_dialogs.dart';
+import '../document/save_queue.dart';
 import '../shell/alerts.dart';
 import 'app_state.dart';
 
-/// The app's services: document IO, file dialogs and alerts. Later tasks add
-/// the autosaver and recent files.
+/// The app's services: document IO, file dialogs, alerts, and the save
+/// queue with autosave and crash recovery. Later tasks add recent files.
+///
+/// Without a [recovery] store there is no autosave (the default for states
+/// built in tests); pass [autosaver] to supply one with custom timing.
 class AppServices {
   AppServices({
     DocumentIo? io,
     this.dialogs = const FileSelectorDialogs(),
     this.alerts = const SilentAlertPresenter(),
-  }) : io = io ?? DocumentIo();
+    this.recovery,
+    SaveQueue? saveQueue,
+    Autosaver? autosaver,
+  }) : io = io ?? DocumentIo(),
+       saveQueue = saveQueue ?? SaveQueue(),
+       _autosaver = autosaver; // ignore: prefer_initializing_formals
 
   final DocumentIo io;
   final FileDialogs dialogs;
   final AlertPresenter alerts;
+
+  /// Where untitled documents are autosaved; null disables autosave.
+  final RecoveryStore? recovery;
+
+  /// Every write of a document file or recovery file goes through this queue
+  /// (manual save, autosave), so none interleave.
+  final SaveQueue saveQueue;
+
+  final Autosaver? _autosaver;
+
+  late final Autosaver? autosaver =
+      _autosaver ??
+      (recovery == null
+          ? null
+          : Autosaver(
+              io: io,
+              recovery: recovery!,
+              alerts: alerts,
+              queue: saveQueue,
+            ));
 }
 
 /// Exposes [AppState] and [AppServices] to the widget tree. Dependents

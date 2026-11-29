@@ -87,4 +87,23 @@ void main() {
     await t.pumpAndSettle();
     expect(await choice, KeepChoice.delete);
   });
+
+  testWidgets('keep sheet offers Delete, Cancel and Save…', (t) async {
+    final p = await pumpPresenter(t);
+    for (final (label, want) in [
+      ('Cancel', KeepChoice.cancel),
+      ('Save…', KeepChoice.save),
+    ]) {
+      final choice = p.keepNewPresentation();
+      await t.pumpAndSettle();
+      expect(
+        find.text('Do you want to keep this new presentation?'),
+        findsOneWidget,
+      );
+      expect(find.text('Delete'), findsOneWidget);
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+      expect(await choice, want);
+    }
+  });
 }

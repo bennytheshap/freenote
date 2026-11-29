@@ -78,6 +78,11 @@ final class AppState extends ChangeNotifier {
     : services = services ?? AppServices() {
     _session = session;
     _session?.addListener(notifyListeners);
+    final auto = this.services.autosaver;
+    if (auto != null) {
+      auto.beforeSave = notes.flush;
+      if (session != null) auto.attach(session);
+    }
   }
 
   @visibleForTesting
@@ -121,6 +126,12 @@ final class AppState extends ChangeNotifier {
     old?.removeListener(notifyListeners);
     _session = next;
     next?.addListener(notifyListeners);
+    final auto = services.autosaver;
+    if (next == null) {
+      auto?.detach();
+    } else {
+      auto?.attach(next);
+    }
     _zoom = const ZoomFit();
     notifyListeners();
     old?.dispose();
@@ -128,10 +139,6 @@ final class AppState extends ChangeNotifier {
 
   // Flows. Each commits uncommitted presenter notes (`notes.flush()`, which
   // is synchronous) before it captures or replaces the session.
-
-  /// Tail of the save queue: saves run one at a time, so the file never sees
-  /// interleaved writes and a later save writes the newer state.
-  Future<void> _saveTail = Future.value();
 
   bool _swapping = false;
 
@@ -268,8 +275,13 @@ final class AppState extends ChangeNotifier {
       final revisionAtStart = s.revision;
       final doc = s.toDocument();
       final error = await _write(doc, path);
-      if (error == null && identical(_session, s)) {
-        s.markSaved(path: path, revision: revisionAtStart);
+      if (error == null) {
+        if (identical(_session, s)) {
+          s.markSaved(path: path, revision: revisionAtStart);
+        }
+        // The document has a real file now; the recovery copy (if any) is
+        // stale. Inside the job so no queued autosave can write it later.
+        await services.recovery?.discard(s.sessionId);
       }
       return error;
     });
@@ -287,19 +299,11 @@ final class AppState extends ChangeNotifier {
     }
   }
 
-  Future<T> _serialized<T>(Future<T> Function() job) {
-    final done = Completer<T>();
-    final previous = _saveTail;
-    _saveTail = done.future.then((_) {}, onError: (_) {});
-    previous.then((_) async {
-      try {
-        done.complete(await job());
-      } catch (e, st) {
-        done.completeError(e, st);
-      }
-    });
-    return done.future;
-  }
+  /// Saves run one at a time on the queue shared with the autosaver, so a
+  /// file never sees interleaved writes and a later save writes the newer
+  /// state.
+  Future<T> _serialized<T>(Future<T> Function() job) =>
+      services.saveQueue.run(job);
 
   /// Settles the current session before it is replaced or closed. Returns
   /// true only when it is safe to drop it: saved with no edits since, or
@@ -312,12 +316,18 @@ final class AppState extends ChangeNotifier {
     notes.flush();
     var path = s.path;
     if (path == null) {
+      // Pristine: autosave never writes for an unchanged session, so there
+      // is no recovery file to leave behind either.
       if (!s.isDirty && !s.undo.canUndo) return true;
       switch (await services.alerts.keepNewPresentation()) {
         case KeepChoice.cancel:
           return false;
         case KeepChoice.delete:
-          _discardRecovery(s);
+          if (!identical(_session, s)) return false;
+          // Stop autosave first: a timer must not rewrite the file after it
+          // is deleted. The session is dropped by the caller right after.
+          services.autosaver?.detach();
+          await _discardRecovery(s);
           return identical(_session, s);
         case KeepChoice.save:
           final target = await services.dialogs.pickSave(
@@ -335,7 +345,17 @@ final class AppState extends ChangeNotifier {
       if (!await _save(s, path)) return false;
     }
     notes.flush();
-    return identical(_session, s) && !s.isDirty;
+    if (identical(_session, s) && !s.isDirty) return true;
+    if (identical(_session, s)) {
+      await services.alerts.error(
+        DocumentIoException(
+          fileName: p.basename(s.path ?? s.displayName),
+          reason: 'The document kept changing while it was being saved.',
+          saving: true,
+        ),
+      );
+    }
+    return false;
   }
 
   static const _maxRetireSaves = 3;
@@ -344,8 +364,31 @@ final class AppState extends ChangeNotifier {
   /// await between, so nothing typed since its final flush can be lost.
   void _swap(DocumentSession? next) => replaceSession(next);
 
-  /// Where the autosaver's recovery file for [session] is deleted.
-  void _discardRecovery(DocumentSession session) {}
+  /// Deletes the recovery file for [session], on the save queue so it is
+  /// ordered after any write already in flight.
+  Future<void> _discardRecovery(DocumentSession session) {
+    final recovery = services.recovery;
+    if (recovery == null) return Future.value();
+    return _serialized(() => recovery.discard(session.sessionId));
+  }
+
+  /// The quit flow: commits notes, writes any pending autosave, then settles
+  /// the current session exactly as [close] does (a saved document is saved
+  /// if it changed; an untitled one with edits asks Delete/Cancel/Save…).
+  /// True means the app may exit; false means the user cancelled, a save
+  /// failed, or another flow is in progress. The session is not swapped out:
+  /// the process is about to end.
+  Future<bool> prepareToQuit() async {
+    if (_swapping) return false;
+    _swapping = true;
+    try {
+      notes.flush();
+      await services.autosaver?.flush();
+      return await _retireCurrent();
+    } finally {
+      _swapping = false;
+    }
+  }
 
   List<String> get _importable => [
     for (final a in services.io.registry.importers) ...a.extensions,
@@ -354,6 +397,7 @@ final class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _session?.removeListener(notifyListeners);
+    services.autosaver?.dispose();
     super.dispose();
   }
 }

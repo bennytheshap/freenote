@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 // ThemeMode lives in the material library and macos_ui does not re-export it.
@@ -46,8 +48,46 @@ class FreenoteApp extends StatelessWidget {
             ),
     );
     if (state == null) return app;
-    return FreenoteScope(state: state, child: app);
+    return FreenoteScope(
+      state: state,
+      child: _ExitGuard(state: state, child: app),
+    );
   }
+}
+
+/// Runs the quit flow when the platform asks the app to exit (Cmd+Q, the
+/// app menu, logout), cancelling the exit if the user cancels.
+class _ExitGuard extends StatefulWidget {
+  const _ExitGuard({required this.state, required this.child});
+
+  final AppState state;
+  final Widget child;
+
+  @override
+  State<_ExitGuard> createState() => _ExitGuardState();
+}
+
+class _ExitGuardState extends State<_ExitGuard> {
+  late final AppLifecycleListener _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    _listener = AppLifecycleListener(
+      onExitRequested: () async => await widget.state.prepareToQuit()
+          ? AppExitResponse.exit
+          : AppExitResponse.cancel,
+    );
+  }
+
+  @override
+  void dispose() {
+    _listener.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Picks the editor or the start view from the current session.

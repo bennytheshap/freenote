@@ -75,13 +75,20 @@ final class MacosAlertPresenter implements AlertPresenter {
         primaryButton: PushButton(
           controlSize: ControlSize.large,
           onPressed: () => Navigator.of(context).pop(KeepChoice.save),
-          child: const Text('Save'),
+          child: const Text('Save…'),
         ),
         secondaryButton: PushButton(
           controlSize: ControlSize.large,
           secondary: true,
           onPressed: () => Navigator.of(context).pop(KeepChoice.delete),
           child: const Text('Delete'),
+        ),
+        // The dialog has two button slots; Cancel goes below them.
+        suppress: PushButton(
+          controlSize: ControlSize.large,
+          secondary: true,
+          onPressed: () => Navigator.of(context).pop(KeepChoice.cancel),
+          child: const Text('Cancel'),
         ),
       ),
     );

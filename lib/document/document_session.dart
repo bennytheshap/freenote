@@ -7,26 +7,52 @@ import 'selection.dart';
 /// The live state of one open document: the CRDT store and its editor, undo,
 /// the cached projected model, selection and dirty tracking.
 final class DocumentSession extends ChangeNotifier {
-  DocumentSession(FreenoteDocument document, {String? path, ActorId? actor})
-    : this._(document, path, actor ?? newActorId());
+  /// [sessionId] names this session's recovery file; it defaults to a fresh
+  /// id, and recovery passes the id taken from the file name. A session made
+  /// with [startDirty] has unsaved changes from the start (a recovered one).
+  DocumentSession(
+    FreenoteDocument document, {
+    String? path,
+    ActorId? actor,
+    String? sessionId,
+    bool startDirty = false,
+  }) : this._(
+         document,
+         path,
+         actor ?? newActorId(),
+         sessionId ?? newObjectId(),
+         startDirty,
+       );
 
   /// A new document: an empty [Presentation] with one empty slide. The seed
   /// is not recorded for undo and the session starts clean.
-  factory DocumentSession.untitled({ActorId? actor}) {
+  factory DocumentSession.untitled({ActorId? actor, String? sessionId}) {
     final id = actor ?? newActorId();
     final store = DocStore();
     DocumentEditor(store, LamportClock(id)).transact('New', (tx) {
       seedPresentation(tx, Presentation());
       seedSlide(tx, Slide(id: ''));
     });
-    return DocumentSession._(FreenoteDocument(store: store), null, id);
+    return DocumentSession._(
+      FreenoteDocument(store: store),
+      null,
+      id,
+      sessionId ?? newObjectId(),
+      false,
+    );
   }
 
-  DocumentSession._(FreenoteDocument document, this._path, ActorId actor)
-    : _store = document.store,
+  DocumentSession._(
+    FreenoteDocument document,
+    this._path,
+    ActorId actor,
+    this.sessionId,
+    bool startDirty,
+  ) : _store = document.store,
       _media = document.media,
       _extraEntries = document.extraEntries,
-      editor = DocumentEditor(document.store, LamportClock(actor)) {
+      editor = DocumentEditor(document.store, LamportClock(actor)),
+      _savedRevision = startDirty ? -1 : 0 {
     undo = UndoManager(editor);
     editor.attachUndo(undo);
     _presentation = projectPresentation(_store);
@@ -41,6 +67,9 @@ final class DocumentSession extends ChangeNotifier {
   final Map<String, Uint8List> _media;
   final Map<String, Uint8List> _extraEntries;
   final DocumentEditor editor;
+
+  /// Names this session's recovery file.
+  final String sessionId;
   late final UndoManager undo;
 
   late Presentation _presentation;
@@ -48,7 +77,7 @@ final class DocumentSession extends ChangeNotifier {
   int _focusIndex = 0;
   String? _path;
   int _revision = 0;
-  int _savedRevision = 0;
+  int _savedRevision;
   bool _local = false;
   bool _disposed = false;
 
