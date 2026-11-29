@@ -1,0 +1,190 @@
+import 'package:flutter/foundation.dart';
+import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
+
+import 'selection.dart';
+
+/// The live state of one open document: the CRDT store and its editor, undo,
+/// the cached projected model, selection and dirty tracking.
+final class DocumentSession extends ChangeNotifier {
+  DocumentSession(FreenoteDocument document, {String? path, ActorId? actor})
+    : this._(document, path, actor ?? newActorId());
+
+  /// A new document: an empty [Presentation] with one empty slide. The seed
+  /// is not recorded for undo and the session starts clean.
+  factory DocumentSession.untitled({ActorId? actor}) {
+    final id = actor ?? newActorId();
+    final store = DocStore();
+    DocumentEditor(store, LamportClock(id)).transact('New', (tx) {
+      seedPresentation(tx, Presentation());
+      seedSlide(tx, Slide(id: ''));
+    });
+    return DocumentSession._(FreenoteDocument(store: store), null, id);
+  }
+
+  DocumentSession._(FreenoteDocument document, this._path, ActorId actor)
+    : _store = document.store,
+      _media = document.media,
+      _extraEntries = document.extraEntries,
+      editor = DocumentEditor(document.store, LamportClock(actor)) {
+    undo = UndoManager(editor);
+    editor.attachUndo(undo);
+    _presentation = projectPresentation(_store);
+    _store.addListener(_onStoreChange);
+    final slides = _liveSlides();
+    _selection = slides.isEmpty
+        ? const NoSelection()
+        : SlideSelection([slides.first]);
+  }
+
+  final DocStore _store;
+  final Map<String, Uint8List> _media;
+  final Map<String, Uint8List> _extraEntries;
+  final DocumentEditor editor;
+  late final UndoManager undo;
+
+  late Presentation _presentation;
+  Selection _selection = const NoSelection();
+  int _focusIndex = 0;
+  String? _path;
+  int _revision = 0;
+  int _savedRevision = 0;
+  bool _local = false;
+  bool _disposed = false;
+
+  /// The projected model; always current with the store.
+  Presentation get presentation => _presentation;
+  String? get path => _path;
+  String get displayName =>
+      _path == null ? 'Untitled' : p.basenameWithoutExtension(_path!);
+  int get revision => _revision;
+  bool get isDirty => _revision != _savedRevision;
+  Selection get selection => _selection;
+  Map<String, Uint8List> get media => _media;
+  Map<String, Uint8List> get extraEntries => _extraEntries;
+
+  ObjectId? get focusedSlide => switch (_selection) {
+    SlideSelection(:final focus) => focus,
+    ObjectSelection(:final slide) => slide,
+    NoSelection() => null,
+  };
+
+  /// Runs [body] as one undoable transaction, bumping [revision] and
+  /// notifying once if it changed anything.
+  Transaction edit(String label, void Function(TxBuilder tx) body) {
+    return _runLocal(() => editor.transact(label, body))!;
+  }
+
+  /// Undoes the latest local transaction; false if nothing happened.
+  bool undoLast() => _runLocal(undo.undo)?.ops.isNotEmpty ?? false;
+
+  /// Redoes the latest undone transaction; false if nothing happened.
+  bool redoLast() => _runLocal(undo.redo)?.ops.isNotEmpty ?? false;
+
+  void select(Selection s) {
+    _selection = s;
+    _focusIndex = _indexOf(s) ?? _focusIndex;
+    notifyListeners();
+  }
+
+  FreenoteDocument toDocument() => FreenoteDocument(
+    store: _store,
+    media: _media,
+    extraEntries: _extraEntries,
+  );
+
+  /// Records a save of [revision] to [path]. Edits made since [revision]
+  /// leave the document dirty.
+  void markSaved({required String path, required int revision}) {
+    _path = path;
+    _savedRevision = revision;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (!_disposed) {
+      _disposed = true;
+      _store.removeListener(_onStoreChange);
+    }
+    super.dispose();
+  }
+
+  T? _runLocal<T extends Object>(T? Function() action) {
+    _local = true;
+    final T? result;
+    try {
+      result = action();
+    } finally {
+      _local = false;
+    }
+    final ops = switch (result) {
+      Transaction(:final ops) => ops,
+      _ => const <Op>[],
+    };
+    if (ops.isNotEmpty) {
+      _revision++;
+      notifyListeners();
+    }
+    return result;
+  }
+
+  void _onStoreChange(List<Op> applied) {
+    if (applied.isEmpty) return;
+    _presentation = projectPresentation(_store);
+    _reconcile();
+    if (!_local) {
+      _revision++;
+      notifyListeners();
+    }
+  }
+
+  List<ObjectId> _liveSlides() =>
+      _store.children(kPresentationId, ListName.slides);
+
+  int? _indexOf(Selection s) {
+    final slides = _liveSlides();
+    final id = switch (s) {
+      SlideSelection(:final focus) => focus,
+      ObjectSelection(:final slide) => slide,
+      NoSelection() => null,
+    };
+    if (id == null) return null;
+    final i = slides.indexOf(id);
+    return i < 0 ? null : i;
+  }
+
+  void _reconcile() {
+    final slides = _liveSlides();
+    final live = slides.toSet();
+    final current = _selection;
+    Selection next = current;
+    switch (current) {
+      case NoSelection():
+        break;
+      case SlideSelection(slides: final ids, :final focus):
+        final kept = [
+          for (final id in slides)
+            if (ids.contains(id)) id,
+        ];
+        if (kept.length != ids.length) {
+          next = kept.isEmpty
+              ? _fallback(slides)
+              : SlideSelection(
+                  kept,
+                  focus: kept.contains(focus) ? focus : null,
+                );
+        }
+      case ObjectSelection(:final slide):
+        if (!live.contains(slide)) next = _fallback(slides);
+    }
+    _selection = next;
+    _focusIndex = _indexOf(next) ?? _focusIndex;
+  }
+
+  Selection _fallback(List<ObjectId> slides) {
+    if (slides.isEmpty) return const NoSelection();
+    final i = _focusIndex.clamp(0, slides.length - 1);
+    return SlideSelection([slides[i]]);
+  }
+}
