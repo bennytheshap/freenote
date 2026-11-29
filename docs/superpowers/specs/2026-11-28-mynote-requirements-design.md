@@ -51,6 +51,9 @@ them into.
 
 - **Flutter** (stable 3.50.x, Dart ^3.14). Existing scaffold in this repo with
   all six platform folders.
+- **Every feature is tested.** Each feature must be covered by unit tests or
+  integration tests (Flutter widget tests or `integration_test` for UI flows).
+  A feature without tests is not done. *[Owner decided.]*
 - **Look: classic flat Keynote** (the opaque look of macOS 13–15 era Keynote),
   not macOS 26 "Liquid Glass". *[Owner decided.]*
 - **Prefer existing widgets over custom ones.** Use Flutter's Cupertino library
