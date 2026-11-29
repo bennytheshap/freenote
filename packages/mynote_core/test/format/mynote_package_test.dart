@@ -43,6 +43,32 @@ Uint8List _zip(Map<String, Object> entries) {
   return ZipEncoder().encodeBytes(a);
 }
 
+/// A ZIP holding [entries] plus one entry named [name] (which may contain
+/// a backslash: the encoder rewrites those, so the name is patched in the
+/// encoded bytes afterwards).
+Uint8List _zipWithName(Map<String, Uint8List> entries, String name) {
+  const marker = '\u0001';
+  final placeholder = name.replaceAll('\\', marker);
+  final bytes = _zip({...entries, placeholder: _png});
+  if (placeholder == name) return bytes;
+  final from = utf8.encode(placeholder);
+  final to = utf8.encode(name);
+  var patched = 0;
+  for (var i = 0; i + from.length <= bytes.length; i++) {
+    var match = true;
+    for (var j = 0; j < from.length && match; j++) {
+      match = bytes[i + j] == from[j];
+    }
+    if (match) {
+      bytes.setRange(i, i + to.length, to);
+      patched++;
+    }
+  }
+  // Once in the local header, once in the central directory.
+  expect(patched, 2, reason: 'patching $name');
+  return bytes;
+}
+
 String _manifest(String version) => jsonEncode({
   'format': 'mynote',
   'format_version': version,
@@ -348,6 +374,106 @@ void main() {
     );
   });
 
+  group('unsafe entry names', () {
+    // Each name is unsafe as a media id and as an extra entry name.
+    const unsafe = [
+      '..',
+      '../evil',
+      'a/../../evil',
+      'a/..',
+      r'a\b',
+      r'..\evil',
+      '/abs',
+      'C:evil',
+      r'c:\evil',
+      'Z:/evil',
+    ];
+
+    test('are refused by the MynoteDocument constructor', () {
+      for (final name in unsafe) {
+        expect(
+          () => MynoteDocument(store: DocStore(), media: {name: _png}),
+          throwsArgumentError,
+          reason: 'media $name',
+        );
+        expect(
+          () => MynoteDocument(store: DocStore(), extraEntries: {name: _png}),
+          throwsArgumentError,
+          reason: 'extra $name',
+        );
+      }
+      // Dots inside a segment are fine.
+      MynoteDocument(
+        store: DocStore(),
+        media: {'a..b.png': _png, '.hidden': _png},
+        extraEntries: {'Fonts/x..y.ttf': _png},
+      );
+    });
+
+    test('make decode throw MynoteFormatException', () {
+      final good = _entries(encodeMynote(_sampleDoc()));
+      for (final name in unsafe) {
+        for (final entry in ['Data/$name', name]) {
+          expect(
+            () => _decode(_zipWithName(good, entry)),
+            throwsA(isA<MynoteFormatException>()),
+            reason: entry,
+          );
+        }
+      }
+    });
+  });
+
+  test(
+    'entries named Data/ and other directories are kept as extra entries',
+    () {
+      final good = _entries(encodeMynote(_sampleDoc()));
+      final a = Archive();
+      for (final MapEntry(:key, :value) in good.entries) {
+        a.addFile(ArchiveFile.bytes(key, value));
+      }
+      // package:archive reads any name ending in `/` as a directory (and a
+      // "file" of that name as an empty directory), so these are the forms
+      // such an entry can take.
+      a.addFile(ArchiveFile.directory('Data/'));
+      a.addFile(ArchiveFile.directory('Data/sub/'));
+      a.addFile(ArchiveFile.directory('Fonts/'));
+      final doc = _decode(ZipEncoder().encodeBytes(a));
+      const dirs = {'Data/', 'Data/sub/', 'Fonts/'};
+      expect(doc.media.keys, ['image-1.png']);
+      expect(doc.extraEntries.keys.toSet(), dirs);
+      expect(doc.extraEntries.values, everyElement(isEmpty));
+
+      final again = _decode(encodeMynote(doc));
+      expect(again.extraEntries.keys.toSet(), dirs);
+      expect(again.media.keys, ['image-1.png']);
+
+      expect(
+        () => MynoteDocument(store: DocStore(), extraEntries: {'Data/': _png}),
+        throwsArgumentError,
+      );
+      expect(
+        () => MynoteDocument(store: DocStore(), media: {'sub/': _png}),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  test('an empty history counts as no history', () {
+    final p = fullPresentation();
+    for (final ops in ['', '\n', '  \n\n \n']) {
+      final doc = _decode(
+        _zip({
+          'manifest.json': _manifest('1.0'),
+          'main.json': jsonEncode(presentationToSnapshot(p)),
+          'history/ops.jsonl': ops,
+        }),
+      );
+      expect(projectPresentation(doc.store), p, reason: jsonEncode(ops));
+      expect(doc.store.log.map((op) => op.stamp.actor).toSet(), {'IMPORT'});
+    }
+  });
+
   test('unicode text and media names round-trip', () {
     const text = '👋 مرحبا 你好 é';
     const mediaName = 'фото-1.png';
@@ -432,8 +558,7 @@ void main() {
     final encodeMs = watch.elapsedMilliseconds;
     final back = _decode(bytes);
     watch.stop();
-    // ignore: avoid_print
-    print(
+    printOnFailure(
       'perf: ${doc.store.log.length} ops, ${bytes.length} bytes, '
       'encode ${encodeMs}ms, total ${watch.elapsedMilliseconds}ms',
     );

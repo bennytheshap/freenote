@@ -7,7 +7,11 @@
 /// - `Data/<identifier>`: media, flat, keyed by resource identifier
 /// - `Fonts/`: reserved for embedded fonts; entries there are kept
 ///
-/// Any other entry is kept as it is and written back unchanged.
+/// Any other entry, directory entries included, is kept as it is and
+/// written back unchanged.
+///
+/// Media ids and other entry names must be safe relative paths: no `..`
+/// segment, no backslash, no leading `/` and no drive prefix such as `C:`.
 library;
 
 import 'dart:convert';
@@ -37,6 +41,13 @@ const _formatId = 'mynote';
 /// A `.mynote` format version, `major.minor`.
 ///
 /// Readers open any version with the same major and refuse a higher major.
+///
+/// Within a major version only additions that older readers can carry
+/// along unread are allowed: new properties, node types and object
+/// variants (kept as unknown data and written back). The op-log grammar is
+/// closed: a new op kind or a new field on an `history/ops.jsonl` line
+/// requires a major version bump, and a reader fails with
+/// [MynoteFormatException] on an op it does not know.
 @immutable
 final class FormatVersion {
   const FormatVersion(this.major, this.minor);
@@ -80,9 +91,12 @@ final class UnsupportedFormatVersion implements Exception {
 /// An open `.mynote` document: its store, media and any package entries this
 /// version does not interpret.
 final class MynoteDocument {
-  /// Throws [ArgumentError] if a [media] identifier is empty, or an
-  /// [extraEntries] name would collide with the package layout
-  /// (`manifest.json`, `main.json`, `history/ops.jsonl`, `Data/...`).
+  /// Throws [ArgumentError] if a [media] identifier is empty or ends in `/`, a [media]
+  /// identifier or [extraEntries] name is not a safe relative path (see
+  /// the library docs), an [extraEntries] name would collide with the
+  /// package layout (`manifest.json`, `main.json`, `history/ops.jsonl`,
+  /// `Data/...`; directory entries such as `Data/` itself are allowed), or
+  /// a directory entry (a name ending in `/`) holds bytes.
   MynoteDocument({
     required this.store,
     Map<String, Uint8List> media = const {},
@@ -91,13 +105,26 @@ final class MynoteDocument {
   }) : media = Map.unmodifiable(media),
        extraEntries = Map.unmodifiable(extraEntries) {
     for (final id in media.keys) {
-      if (id.isEmpty) {
-        throw ArgumentError.value(id, 'media', 'empty identifier');
+      if (id.isEmpty || id.endsWith('/')) {
+        throw ArgumentError.value(id, 'media', 'empty or directory identifier');
+      }
+      if (_unsafeReason(id) case final reason?) {
+        throw ArgumentError.value(id, 'media', reason);
       }
     }
-    for (final name in extraEntries.keys) {
+    for (final MapEntry(key: name, :value) in extraEntries.entries) {
+      if (_unsafeReason(name) case final reason?) {
+        throw ArgumentError.value(name, 'extraEntries', reason);
+      }
       if (_isReserved(name)) {
         throw ArgumentError.value(name, 'extraEntries', 'reserved entry name');
+      }
+      if (name.endsWith('/') && value.isNotEmpty) {
+        throw ArgumentError.value(
+          name,
+          'extraEntries',
+          'a directory entry holds no bytes',
+        );
       }
     }
   }
@@ -113,7 +140,8 @@ final class MynoteDocument {
   final FormatVersion version;
 
   /// Package entries outside the known layout (such as `Fonts/...`), by ZIP
-  /// entry name, written back unchanged. Unmodifiable.
+  /// entry name, written back unchanged. A name ending in `/` is a
+  /// directory entry, with empty bytes. Unmodifiable.
   final Map<String, Uint8List> extraEntries;
 }
 
@@ -121,7 +149,18 @@ bool _isReserved(String name) =>
     name == _manifestName ||
     name == _mainName ||
     name == _opsName ||
-    name.startsWith(_dataPrefix);
+    (name.startsWith(_dataPrefix) && !name.endsWith('/'));
+
+final _drivePrefix = RegExp(r'^[A-Za-z]:');
+
+/// Why [name] is not a safe relative entry name, or null if it is.
+String? _unsafeReason(String name) {
+  if (name.contains(r'\')) return 'contains a backslash';
+  if (name.startsWith('/')) return 'is an absolute path';
+  if (_drivePrefix.hasMatch(name)) return 'has a drive prefix';
+  if (name.split('/').contains('..')) return 'has a ".." segment';
+  return null;
+}
 
 /// Encodes [doc] as a `.mynote` ZIP.
 Uint8List encodeMynote(MynoteDocument doc) {
@@ -159,7 +198,11 @@ Uint8List encodeMynote(MynoteDocument doc) {
     add('$_dataPrefix$key', value);
   }
   for (final MapEntry(:key, :value) in doc.extraEntries.entries) {
-    add(key, value);
+    if (key.endsWith('/')) {
+      archive.addFile(ArchiveFile.directory(key));
+    } else {
+      add(key, value);
+    }
   }
   return ZipEncoder().encodeBytes(archive);
 }
@@ -185,10 +228,12 @@ MynoteDocument decodeMynote(Uint8List bytes, {required ActorId importActor}) {
     throw const MynoteFormatException('main.json is not an object');
   }
   final opsBytes = entries.remove(_opsName);
+  // A history with no ops counts as none, so it cannot blank the document.
+  final ops = opsBytes == null ? const <Op>[] : _readOps(opsBytes);
 
   final store = DocStore();
-  if (opsBytes != null) {
-    store.applyAll(_readOps(opsBytes));
+  if (ops.isNotEmpty) {
+    store.applyAll(ops);
   } else {
     final presentation = presentationFromSnapshot(snapshot);
     try {
@@ -205,9 +250,16 @@ MynoteDocument decodeMynote(Uint8List bytes, {required ActorId importActor}) {
   final media = <String, Uint8List>{};
   final extra = <String, Uint8List>{};
   for (final MapEntry(:key, :value) in entries.entries) {
-    if (key.startsWith(_dataPrefix) && key.length > _dataPrefix.length) {
-      media[key.substring(_dataPrefix.length)] = value;
-    } else if (!key.startsWith(_dataPrefix)) {
+    // Directory entries, `Data/` included, are extra entries.
+    final id = key.startsWith(_dataPrefix) && !key.endsWith('/')
+        ? key.substring(_dataPrefix.length)
+        : null;
+    if (_unsafeReason(id ?? key) case final reason?) {
+      throw MynoteFormatException('Unsafe entry name "$key": $reason');
+    }
+    if (id != null) {
+      media[id] = value;
+    } else {
       extra[key] = value;
     }
   }
@@ -219,13 +271,13 @@ MynoteDocument decodeMynote(Uint8List bytes, {required ActorId importActor}) {
   );
 }
 
-/// Every file entry of the ZIP, by name.
+/// Every entry of the ZIP, by name; directory entries have empty bytes.
 Map<String, Uint8List> _readZip(Uint8List bytes) {
   try {
     final archive = ZipDecoder().decodeBytes(bytes, verify: true);
     return {
       for (final f in archive)
-        if (f.isFile) f.name: Uint8List.fromList(f.content),
+        f.name: f.isFile ? Uint8List.fromList(f.content) : Uint8List(0),
     };
   } catch (e) {
     throw MynoteFormatException('Not a readable ZIP: $e');
