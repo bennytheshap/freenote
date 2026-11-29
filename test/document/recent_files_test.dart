@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/document/recent_files.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -26,7 +27,7 @@ void main() {
   );
 
   String touch(String rel) {
-    final f = File('${dir.path}/$rel')..createSync(recursive: true);
+    final f = File(p.join(dir.path, rel))..createSync(recursive: true);
     return f.path;
   }
 
@@ -35,12 +36,12 @@ void main() {
   test('add de-duplicates, orders newest first, trims to 10', () async {
     final r = make();
     for (var i = 0; i < 12; i++) {
-      await r.add('${dir.path}/f$i.freenote');
+      await r.add(p.join(dir.path, 'f$i.freenote'));
     }
     expect(r.items, hasLength(10));
     expect(r.items.first.displayName, 'f11');
     expect(r.items.last.displayName, 'f2');
-    await r.add('${dir.path}/f5.freenote');
+    await r.add(p.join(dir.path, 'f5.freenote'));
     expect(r.items, hasLength(10));
     expect(r.items.first.displayName, 'f5');
     expect(names(r).where((n) => n == 'f5'), hasLength(1));

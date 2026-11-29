@@ -108,7 +108,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('freenote_auto');
-    recoveryDir = Directory('${dir.path}/Autosave');
+    recoveryDir = Directory(p.join(dir.path, 'Autosave'));
     alerts = RecordingAlerts();
     timers = FakeTimers();
     writes = [];
@@ -139,7 +139,7 @@ void main() {
 
   Future<DocumentSession> savedSession() async {
     final base = DocumentSession.untitled();
-    final path = '${dir.path}/deck.freenote';
+    final path = p.join(dir.path, 'deck.freenote');
     await DocumentIo().save(base.toDocument(), path);
     base.dispose();
     final r = await DocumentIo().open(path, actor: newActorId());

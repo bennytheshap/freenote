@@ -18,6 +18,7 @@ import 'package:freenote/shell/alerts.dart';
 import 'package:freenote/shell/editor_window.dart';
 import 'package:freenote/shell/start_view.dart';
 import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/fakes.dart';
 
@@ -47,7 +48,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('freenote_close');
-    recoveryDir = Directory('${dir.path}/Autosave');
+    recoveryDir = Directory(p.join(dir.path, 'Autosave'));
     dialogs = FakeFileDialogs();
     alerts = RecordingAlerts();
     recovery = RecoveryStore(recoveryDir);
@@ -57,7 +58,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  String at(String name) => '${dir.path}/$name';
+  String at(String name) => p.join(dir.path, name);
 
   AppState makeApp(DocumentSession? s) {
     final io = DocumentIo(
@@ -191,7 +192,7 @@ void main() {
       final app = makeApp(s);
       addSlide(s);
       alerts.keepAnswers.add(KeepChoice.save);
-      dialogs.saveAnswers.add('${dir.path}/missing/dir/x.freenote');
+      dialogs.saveAnswers.add(p.join(dir.path, 'missing', 'dir', 'x.freenote'));
       await app.close();
       expect(app.session, same(s));
       // The unwritable path made the write fail with an alert.

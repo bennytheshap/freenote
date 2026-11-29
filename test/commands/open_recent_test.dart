@@ -16,6 +16,7 @@ import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/shell/alerts.dart';
 import 'package:freenote_core/freenote_core.dart' hide Text;
 import 'package:macos_ui/macos_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -51,7 +52,7 @@ void main() {
   );
 
   Future<String> makeFile(String rel) async {
-    final path = '${dir.path}/$rel';
+    final path = p.join(dir.path, rel);
     File(path).parent.createSync(recursive: true);
     final s = DocumentSession.untitled();
     await DocumentIo().save(s.toDocument(), path);
@@ -93,13 +94,13 @@ void main() {
       await app.openPath(a);
       expect(recents.items.map((f) => f.path), [a]);
 
-      dialogs.saveAnswers.add('${dir.path}/b.freenote');
+      dialogs.saveAnswers.add(p.join(dir.path, 'b.freenote'));
       await app.saveAs();
-      expect(recents.items.first.path, '${dir.path}/b.freenote');
+      expect(recents.items.first.path, p.join(dir.path, 'b.freenote'));
 
-      dialogs.saveAnswers.add('${dir.path}/c.freenote');
+      dialogs.saveAnswers.add(p.join(dir.path, 'c.freenote'));
       await app.duplicate();
-      expect(recents.items.first.path, '${dir.path}/c.freenote');
+      expect(recents.items.first.path, p.join(dir.path, 'c.freenote'));
       expect(recents.items, hasLength(3));
       app.dispose();
     });
@@ -107,7 +108,7 @@ void main() {
     test('a failed or no-op open does not record', () async {
       final a = await makeFile('a.freenote');
       final app = makeApp();
-      await app.openPath('${dir.path}/missing.freenote');
+      await app.openPath(p.join(dir.path, 'missing.freenote'));
       expect(recents.items, isEmpty);
       await app.openPath(a);
       await recents.clear();
@@ -194,10 +195,13 @@ void main() {
       'Save As onto the same file spelled differently keeps its scope',
       () async {
         final a = await makeFile('a.freenote');
-        Directory('${dir.path}/sub').createSync();
+        Directory(p.join(dir.path, 'sub')).createSync();
         final r = await DocumentIo().open(a, actor: newActorId());
         final app = makeApp(
-          DocumentSession(r.document, path: '${dir.path}/sub/../a.freenote'),
+          DocumentSession(
+            r.document,
+            path: p.join(dir.path, 'sub', '..', 'a.freenote'),
+          ),
         );
         dialogs.saveAnswers.add(a);
         await app.saveAs();
@@ -251,8 +255,8 @@ void main() {
       expect(items.map((i) => i.label), ['Clear Menu']);
       expect(items.single.onSelected, isNull); // disabled when empty
 
-      await t.runAsync(() => recents.add('${dir.path}/Talk.freenote'));
-      await t.runAsync(() => recents.add('${dir.path}/Plan.freenote'));
+      await t.runAsync(() => recents.add(p.join(dir.path, 'Talk.freenote')));
+      await t.runAsync(() => recents.add(p.join(dir.path, 'Plan.freenote')));
       await t.pump();
       items = flat(recentMenu(t)!);
       expect(items.map((i) => i.label), ['Plan', 'Talk', 'Clear Menu']);
@@ -281,8 +285,12 @@ void main() {
     testWidgets('same-named files are told apart by folder', (t) async {
       setPlatform(TargetPlatform.macOS);
       final app = makeApp();
-      await t.runAsync(() => recents.add('${dir.path}/work/Talk.freenote'));
-      await t.runAsync(() => recents.add('${dir.path}/home/Talk.freenote'));
+      await t.runAsync(
+        () => recents.add(p.join(dir.path, 'work', 'Talk.freenote')),
+      );
+      await t.runAsync(
+        () => recents.add(p.join(dir.path, 'home', 'Talk.freenote')),
+      );
       await t.pumpWidget(harness(app, TargetPlatform.macOS));
       expect(flat(recentMenu(t)!).map((i) => i.label), [
         'Talk (home)',
@@ -295,7 +303,7 @@ void main() {
     testWidgets('in-window submenu lists recents and Clear Menu', (t) async {
       setPlatform(TargetPlatform.linux);
       final app = makeApp();
-      await t.runAsync(() => recents.add('${dir.path}/Talk.freenote'));
+      await t.runAsync(() => recents.add(p.join(dir.path, 'Talk.freenote')));
       await t.pumpWidget(harness(app, TargetPlatform.linux));
       await t.tap(find.text('File'));
       await t.pumpAndSettle();

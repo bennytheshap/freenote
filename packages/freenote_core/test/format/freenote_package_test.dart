@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../fixtures/full_presentation.dart';
@@ -274,7 +275,7 @@ void main() {
   test('decoding a corrupt file leaves the file on disk untouched', () {
     final dir = Directory.systemTemp.createTempSync('freenote_test_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/broken.freenote');
+    final file = File(p.join(dir.path, 'broken.freenote'));
     final valid = encodeFreenote(_sampleDoc());
     final broken = Uint8List.sublistView(valid, 0, valid.length ~/ 2);
     file.writeAsBytesSync(broken);
