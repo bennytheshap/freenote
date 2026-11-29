@@ -53,12 +53,12 @@ void main() {
     final s = DocumentSession.untitled()..newSlide();
     final app = AppState.forTest(s);
     // The notes pane holds typed text; flushing commits it as one edit.
-    app.notes.pending = () {
+    app.editors.register('test', () {
       s.newSlide();
-      app.notes.pending = null;
-    };
+      app.editors.unregister('test');
+    });
     FreenoteCommands(app).run(CommandId.undo);
-    expect(app.notes.pending, isNull);
+    expect(app.editors.isRegistered('test'), isFalse);
     expect(s.presentation.slides, hasLength(2), reason: 'typed edit undone');
     FreenoteCommands(app).run(CommandId.redo);
     expect(s.presentation.slides, hasLength(3));

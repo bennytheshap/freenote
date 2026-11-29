@@ -104,10 +104,10 @@ void main() {
     await t.enterText(field, 'x');
     await t.pump();
     expect(notesOf(s, 0), isNull);
-    expect(app.notes.pending, isNotNull);
-    app.notes.flush();
+    expect(app.editors.isRegistered('notes'), isTrue);
+    app.editors.flushAll();
     expect(notesOf(s, 0), 'x');
-    app.notes.flush(); // idempotent, no second undo step
+    app.editors.flushAll(); // idempotent, no second undo step
     s.undoLast();
     expect(notesOf(s, 0), isNull);
     await t.pump(_idle); // the cancelled timer must not commit again
@@ -183,7 +183,7 @@ void main() {
     await tapField(t);
     await t.enterText(field, text);
     await t.pump();
-    app.notes.flush();
+    app.editors.flushAll();
     expect(notesOf(s, 0), text);
     await settle(t);
     expect(fieldText(t), text);
@@ -198,8 +198,8 @@ void main() {
     await settle(t);
     expect(find.byKey(const Key('notes')), findsNothing);
     expect(notesOf(s, 0), 'keep me');
-    expect(app.notes.pending, isNull);
-    app.notes.flush(); // never throws after dispose
+    expect(app.editors.isRegistered('notes'), isFalse);
+    app.editors.flushAll(); // never throws after dispose
     await t.pump(_idle);
     await settle(t);
   });
@@ -208,11 +208,11 @@ void main() {
     t,
   ) async {
     final (app, s, _) = await pumpNotes(t);
-    app.notes.flush();
+    app.editors.flushAll();
     s.select(const NoSelection());
     await settle(t);
     expect(fieldText(t), '');
-    app.notes.flush();
+    app.editors.flushAll();
     expect(s.undo.undoLabel, isNot('Change Presenter Notes'));
   });
 

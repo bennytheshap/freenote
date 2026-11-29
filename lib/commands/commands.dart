@@ -99,12 +99,12 @@ final class FreenoteCommands {
       case CommandId.saveAs:
         app.saveAs();
       case CommandId.undo:
-        // Commit text typed in the notes pane first, so it is the step
-        // undone (as one edit) rather than the change before it.
-        app.notes.flush();
+        // Commit text held by editors (notes, canvas text) first, so it
+        // is the step undone (as one edit) rather than the change before it.
+        app.editors.flushAll();
         s!.undoLast();
       case CommandId.redo:
-        app.notes.flush();
+        app.editors.flushAll();
         s!.redoLast();
       case CommandId.cut:
         _toFocus(CopySelectionTextIntent.cut(SelectionChangedCause.keyboard));

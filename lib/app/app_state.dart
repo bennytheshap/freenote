@@ -10,7 +10,7 @@ import '../document/document_io.dart';
 import '../document/document_session.dart';
 import '../document/recent_files.dart';
 import '../shell/alerts.dart';
-import '../shell/notes/notes_controller.dart';
+import 'editor_flush.dart';
 import 'scope.dart';
 
 enum InspectorMode { format, animate, document }
@@ -82,7 +82,7 @@ final class AppState extends ChangeNotifier {
     _session?.addListener(notifyListeners);
     final auto = this.services.autosaver;
     if (auto != null) {
-      auto.beforeSave = notes.flush;
+      auto.beforeSave = editors.flushAll;
       if (session != null) auto.attach(session);
     }
   }
@@ -97,7 +97,10 @@ final class AppState extends ChangeNotifier {
   PanelState _panels = const PanelState();
   CanvasZoom _zoom = const ZoomFit();
   double _fitScale = 1.0;
-  final NotesController notes = NotesController();
+
+  /// In-progress editors (notes pane, canvas text) to commit before undo,
+  /// save, close, quit and session swaps.
+  final EditorFlush editors = EditorFlush();
 
   /// The decoded-image cache shared by the canvas and the thumbnails.
   final MediaImages images = MediaImages();
@@ -163,8 +166,9 @@ final class AppState extends ChangeNotifier {
     }
   }
 
-  // Flows. Each commits uncommitted presenter notes (`notes.flush()`, which
-  // is synchronous) before it captures or replaces the session.
+  // Flows. Each commits text held by in-progress editors
+  // (`editors.flushAll()`, which is synchronous) before it captures or replaces
+  // the session.
 
   bool _swapping = false;
   bool _disposed = false;
@@ -295,7 +299,7 @@ final class AppState extends ChangeNotifier {
   Future<void> save() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = s.path;
     if (path == null) {
       await saveAs();
@@ -307,7 +311,7 @@ final class AppState extends ChangeNotifier {
   Future<void> saveAs() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = await services.dialogs.pickSave(suggestedName: s.displayName);
     if (path == null || !identical(_session, s)) return;
     if (await _save(s, path)) await _remember(path);
@@ -319,7 +323,7 @@ final class AppState extends ChangeNotifier {
   Future<void> _duplicate() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = await services.dialogs.pickSave(
       suggestedName: '${s.displayName} copy',
     );
@@ -336,7 +340,7 @@ final class AppState extends ChangeNotifier {
       return;
     }
     final error = await _serialized(() async {
-      notes.flush();
+      editors.flushAll();
       return _write(s.toDocument(), path);
     });
     if (error != null) {
@@ -349,7 +353,7 @@ final class AppState extends ChangeNotifier {
   /// Saves [s] to [path] and records it; alerts and returns false on failure.
   Future<bool> _save(DocumentSession s, String path) async {
     final error = await _serialized(() async {
-      notes.flush();
+      editors.flushAll();
       // Taken together, before any await: [revision] is exactly the state
       // [toDocument] captures, so edits made during the write stay dirty.
       final previous = s.path;
@@ -397,7 +401,7 @@ final class AppState extends ChangeNotifier {
   Future<bool> _retireCurrent() async {
     final s = _session;
     if (s == null) return true;
-    notes.flush();
+    editors.flushAll();
     var path = s.path;
     if (path == null) {
       // Pristine: autosave never writes for an unchanged session, so there
@@ -424,12 +428,12 @@ final class AppState extends ChangeNotifier {
       }
     }
     for (var i = 0; i < _maxRetireSaves; i++) {
-      notes.flush();
+      editors.flushAll();
       if (!identical(_session, s)) return false;
       if (!s.isDirty) return true;
       if (!await _save(s, path)) return false;
     }
-    notes.flush();
+    editors.flushAll();
     if (identical(_session, s) && !s.isDirty) return true;
     if (identical(_session, s)) {
       await services.alerts.error(
@@ -453,7 +457,7 @@ final class AppState extends ChangeNotifier {
     return _serialized(() => recovery.discard(session.sessionId));
   }
 
-  /// The quit flow: commits notes, writes any pending autosave, then settles
+  /// The quit flow: commits editors, writes any pending autosave, then settles
   /// the current session exactly as [close] does (a saved document is saved
   /// if it changed; an untitled one with edits asks Delete/Cancel/Save…).
   /// True means the app may exit; false means the user cancelled, a save
@@ -465,7 +469,7 @@ final class AppState extends ChangeNotifier {
     if (_swapping) return false;
     _setSwapping(true);
     try {
-      notes.flush();
+      editors.flushAll();
       await services.autosaver?.flush();
       return await _retireCurrent();
     } on Object catch (e) {

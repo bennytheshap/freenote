@@ -5,20 +5,24 @@ import 'package:freenote_core/freenote_core.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../app/app_state.dart';
+import '../../app/editor_flush.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../document/document_session.dart';
 import '../../document/slide_commands.dart';
-import 'notes_controller.dart';
 
 /// How long after the last keystroke typed notes are written to the document.
 const Duration kNotesIdleCommit = Duration(milliseconds: 750);
+
+/// The key the notes pane registers its flusher under in [EditorFlush].
+const kNotesEditorKey = 'notes';
 
 /// The presenter-notes editor for the focused slide.
 ///
 /// Typing is held in the text field and committed as one undoable
 /// `setNotes` call after an idle pause, on focus loss, when the focused slide
-/// changes, on [NotesController.flush], and when the pane is disposed.
+/// changes, on [EditorFlush.flushAll] (registered as [kNotesEditorKey]),
+/// and when the pane is disposed.
 class NotesPane extends StatefulWidget {
   const NotesPane({super.key = const Key('notes')});
 
@@ -32,7 +36,7 @@ class _NotesPaneState extends State<NotesPane> {
   Timer? _timer;
 
   AppState? _app;
-  NotesController? _notes;
+  EditorFlush? _editors;
   DocumentSession? _session;
   ObjectId? _slide;
   bool _dirty = false;
@@ -47,9 +51,9 @@ class _NotesPaneState extends State<NotesPane> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final app = _app = FreenoteScope.of(context);
-    if (!identical(_notes, app.notes)) {
-      if (_notes?.pending == _commit) _notes!.pending = null;
-      _notes = app.notes..pending = _commit;
+    if (!identical(_editors, app.editors)) {
+      _editors?.unregister(kNotesEditorKey, ifCurrent: _commit);
+      _editors = app.editors..register(kNotesEditorKey, _commit);
     }
     final session = app.session;
     final slide = session?.focusedSlide;
@@ -68,7 +72,7 @@ class _NotesPaneState extends State<NotesPane> {
   void dispose() {
     _commit(defer: true);
     _timer?.cancel();
-    if (_notes?.pending == _commit) _notes!.pending = null;
+    _editors?.unregister(kNotesEditorKey, ifCurrent: _commit);
     _focus.removeListener(_onFocus);
     _focus.dispose();
     _text.dispose();

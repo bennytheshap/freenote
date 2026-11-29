@@ -352,7 +352,7 @@ void main() {
       final s = await savedSession('a.freenote');
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       await app.save();
       final onDisk = decodeFreenote(
         File(at('a.freenote')).readAsBytesSync(),
@@ -372,7 +372,7 @@ void main() {
       final s = await savedSession('a.freenote');
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       await app.newDocument();
       final onDisk = decodeFreenote(
         File(at('a.freenote')).readAsBytesSync(),
@@ -392,7 +392,7 @@ void main() {
       final s = DocumentSession.untitled();
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       alerts.keepAnswers.add(KeepChoice.cancel);
       await app.newDocument();
       expect(alerts.keepCalls, 1);
