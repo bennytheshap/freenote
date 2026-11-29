@@ -353,6 +353,26 @@ void main() {
       expect(alerts.errors, hasLength(1));
     });
 
+    test('an unexpected error is a failed save, not an uncaught one', () async {
+      final s = await savedSession();
+      auto.attach(s);
+      var throwing = true;
+      auto.beforeSave = () {
+        if (throwing) throw StateError('boom');
+      };
+      edit(s);
+      await auto.flush(); // must not throw
+      expect(alerts.errors, hasLength(1));
+      expect(alerts.errors.single.saving, isTrue);
+      expect(s.isDirty, isTrue);
+      // The next change tries again and succeeds.
+      throwing = false;
+      edit(s);
+      await auto.flush();
+      expect(s.isDirty, isFalse);
+      expect(alerts.errors, hasLength(1));
+    });
+
     test('success resets the streak so a new failure alerts again', () async {
       final s = await savedSession();
       auto.attach(s);
@@ -488,6 +508,32 @@ void main() {
       await recovery.discard('a');
       expect(File(path).existsSync(), isFalse);
       await recovery.discard('a');
+    });
+
+    test('discard swallows a delete that fails', () async {
+      // A directory where the file should be: delete fails, not "not found".
+      Directory('${recovery.pathFor('x')}/inner').createSync(recursive: true);
+      await recovery.discard('x');
+    });
+
+    test('restore yields nothing, not an error, when the folder is '
+        'unreadable', () async {
+      await put('a', DateTime(2026));
+      Process.runSync('chmod', ['000', recoveryDir.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
+      expect(await recoverSession(recovery, DocumentIo()), isNull);
+    });
+
+    test('restore still opens the newest when an older one cannot be '
+        'deleted', () async {
+      final t = DateTime(2026, 1, 1);
+      await put('old', t);
+      await put('new', t.add(const Duration(hours: 1)));
+      // A read-only folder: listing works, deleting the older file fails.
+      Process.runSync('chmod', ['555', recoveryDir.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', recoveryDir.path]));
+      final s = await recoverSession(recovery, DocumentIo());
+      expect(s!.sessionId, 'new');
     });
 
     test('restore opens the newest as dirty untitled, deletes older', () async {

@@ -38,11 +38,15 @@ final class RecoveryStore {
   }
 
   /// Deletes the recovery file for [sessionId]; a missing file is fine.
+  /// Never throws: a file that can't be deleted is only logged (it is
+  /// offered again, or cleaned up, at the next launch).
   Future<void> discard(String sessionId) async {
     try {
       await File(pathFor(sessionId)).delete();
     } on PathNotFoundException {
       // Already gone.
+    } on FileSystemException catch (e) {
+      debugPrint('Freenote: could not delete recovery file: $e');
     }
   }
 }
@@ -51,12 +55,19 @@ final class RecoveryStore {
 /// that keeps the file's session id, and deletes every other recovery file.
 /// A file that cannot be read is skipped and the next newest is tried.
 /// Returns null when there is nothing to recover; unreadable files are left
-/// alone in that case.
+/// alone in that case. Never throws: launch must not fail because the
+/// recovery folder can't be read.
 Future<DocumentSession?> recoverSession(
   RecoveryStore recovery,
   DocumentIo io,
 ) async {
-  final files = await recovery.pending();
+  final List<File> files;
+  try {
+    files = await recovery.pending();
+  } on Object catch (e) {
+    debugPrint('Freenote: could not read the recovery folder: $e');
+    return null;
+  }
   for (final f in files) {
     final actor = newActorId();
     final OpenResult result;
@@ -66,10 +77,15 @@ Future<DocumentSession?> recoverSession(
       continue;
     }
     final id = p.basenameWithoutExtension(f.path);
-    for (final other in files) {
-      if (other.path != f.path) {
-        await recovery.discard(p.basenameWithoutExtension(other.path));
+    try {
+      for (final other in files) {
+        if (other.path != f.path) {
+          await recovery.discard(p.basenameWithoutExtension(other.path));
+        }
       }
+    } on Object catch (e) {
+      // Leftovers are harmless; they are tried again at the next launch.
+      debugPrint('Freenote: could not clean up recovery files: $e');
     }
     return DocumentSession(
       result.document,
@@ -225,13 +241,14 @@ final class Autosaver {
       // Everything is decided here, inside the queue, from the state at the
       // moment the write really starts: a manual save may have run first.
       if (!identical(s, _session)) return;
-      beforeSave?.call();
       final path = s.path;
-      final revision = s.revision;
-      if (!_needsSave(s)) return;
-      final doc = s.toDocument();
       final target = path ?? recovery.pathFor(s.sessionId);
+      final int revision;
       try {
+        beforeSave?.call();
+        revision = s.revision;
+        if (!_needsSave(s)) return;
+        final doc = s.toDocument();
         if (path == null) {
           try {
             await recovery.dir.create(recursive: true);
@@ -246,6 +263,14 @@ final class Autosaver {
         await io.save(doc, target);
       } on DocumentIoException catch (e) {
         error = e;
+        return;
+      } on Object catch (e) {
+        // Anything else is a failed save too: never an uncaught error.
+        error = DocumentIoException(
+          fileName: p.basename(target),
+          reason: e.toString(),
+          saving: true,
+        );
         return;
       }
       _alerted = false;

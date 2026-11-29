@@ -494,6 +494,33 @@ void main() {
       expect(alerts.errors, isEmpty);
     });
 
+    test(
+      'Save… onto the file being opened keeps the untitled content',
+      () async {
+        // X is on disk with no extra slides; the untitled deck has two.
+        final x = await makeFile('x.freenote');
+        final s = DocumentSession.untitled();
+        addSlide(s);
+        addSlide(s);
+        final slides = s.presentation.slides.length;
+        final app = makeApp(s);
+        alerts.keepAnswers.add(KeepChoice.save);
+        dialogs.saveAnswers.add(x); // the user confirms replacing X
+        await app.openPath(x);
+        // The session is X now, and it holds what was just written there,
+        // not the copy of X read before the sheet.
+        expect(app.session, same(s));
+        expect(s.path, x);
+        expect(s.isDirty, isFalse);
+        expect(s.presentation.slides, hasLength(slides));
+        final onDisk = await DocumentIo().open(x, actor: newActorId());
+        expect(
+          projectPresentation(onDisk.document.store).slides,
+          hasLength(slides),
+        );
+      },
+    );
+
     test('duplicate onto the same path is refused without writing', () async {
       final s = await savedSession('a.freenote');
       final before = File(at('a.freenote')).readAsBytesSync();

@@ -161,16 +161,46 @@ final class AppState extends ChangeNotifier {
   // is synchronous) before it captures or replaces the session.
 
   bool _swapping = false;
+  bool _disposed = false;
+
+  /// True while New, Open, Close, Duplicate or the quit flow runs. The
+  /// commands that start such flows are disabled meanwhile.
+  bool get busy => _swapping;
+
+  void _setSwapping(bool value) {
+    if (_swapping == value) return;
+    _swapping = value;
+    if (!_disposed) notifyListeners();
+  }
+
+  int _modals = 0;
+
+  /// True while an alert or sheet is showing over the window. Document
+  /// commands are disabled meanwhile, so nothing changes behind it.
+  bool get modalOpen => _modals > 0;
+
+  /// Called by the app's navigator observer as dialogs come and go. The
+  /// count changes at once; listeners hear about it in a microtask, since
+  /// the navigator may report a route while the tree is being built.
+  void modalShown() => _changeModals(1);
+  void modalHidden() => _changeModals(-1);
+
+  void _changeModals(int delta) {
+    _modals = (_modals + delta).clamp(0, 1 << 30);
+    scheduleMicrotask(() {
+      if (!_disposed) notifyListeners();
+    });
+  }
 
   /// Runs a flow that can replace the session. A call made while another
   /// such flow is in progress is ignored, not queued.
   Future<void> _exclusive(Future<void> Function() flow) async {
     if (_swapping) return;
-    _swapping = true;
+    _setSwapping(true);
     try {
       await flow();
     } finally {
-      _swapping = false;
+      _setSwapping(false);
     }
   }
 
@@ -236,6 +266,12 @@ final class AppState extends ChangeNotifier {
       return;
     }
     if (!await _retireCurrent()) return;
+    if (_isCurrentFile(path)) {
+      // Keep sheet → Save… chose this very file: the session now IS it,
+      // and the copy decoded above is stale.
+      await _remember(path);
+      return;
+    }
     _swap(DocumentSession(result.document, path: path, actor: actor));
     await _remember(path);
     if (!result.report.isLossless) {
@@ -421,15 +457,30 @@ final class AppState extends ChangeNotifier {
   /// True means the app may exit; false means the user cancelled, a save
   /// failed, or another flow is in progress. The session is not swapped out:
   /// the process is about to end.
+  ///
+  /// Never throws: an unexpected error is shown and cancels the quit.
   Future<bool> prepareToQuit() async {
     if (_swapping) return false;
-    _swapping = true;
+    _setSwapping(true);
     try {
       notes.flush();
       await services.autosaver?.flush();
       return await _retireCurrent();
+    } on Object catch (e) {
+      try {
+        await services.alerts.error(
+          DocumentIoException(
+            fileName: _session?.displayName ?? 'Freenote',
+            reason: 'Freenote could not finish before quitting ($e).',
+            saving: true,
+          ),
+        );
+      } on Object {
+        // Nothing more can be done; the quit is cancelled regardless.
+      }
+      return false;
     } finally {
-      _swapping = false;
+      _setSwapping(false);
     }
   }
 
@@ -439,6 +490,7 @@ final class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _session?.removeListener(notifyListeners);
     services.autosaver?.dispose();
     super.dispose();

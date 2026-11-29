@@ -37,6 +37,7 @@ class FreenoteApp extends StatelessWidget {
       theme: FreenoteTheme.light(),
       themeMode: ThemeMode.light,
       navigatorKey: navigatorKey,
+      navigatorObservers: [?_modalObserver(state)],
       debugShowCheckedModeBanner: false,
       title: 'Freenote',
       builder: state == null
@@ -62,6 +63,42 @@ class FreenoteApp extends StatelessWidget {
       state: state,
       child: _ExitGuard(state: state, child: app),
     );
+  }
+}
+
+final _observers = Expando<NavigatorObserver>();
+
+/// One observer per state, so rebuilding the app does not swap it.
+NavigatorObserver? _modalObserver(AppState? state) =>
+    state == null ? null : _observers[state] ??= _ModalObserver(state);
+
+/// Tells [AppState] when a dialog, sheet or popup menu covers the window
+/// (any [PopupRoute] on the root navigator: the alert presenter's dialogs
+/// and widget tests' dialogs alike), so commands can stand down meanwhile.
+class _ModalObserver extends NavigatorObserver {
+  _ModalObserver(this.state);
+
+  final AppState state;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PopupRoute) state.modalShown();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PopupRoute) state.modalHidden();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PopupRoute) state.modalHidden();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute is PopupRoute) state.modalHidden();
+    if (newRoute is PopupRoute) state.modalShown();
   }
 }
 

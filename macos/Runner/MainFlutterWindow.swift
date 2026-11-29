@@ -16,6 +16,17 @@ class MainFlutterWindow: NSWindow {
 
     super.awakeFromNib()
   }
+
+  /// The red close button closes the app's only window, which would quit
+  /// with the window already gone, leaving any Keep/Delete sheet or error
+  /// alert invisible. Run the quit flow instead, with the window still on
+  /// screen; Flutter's exit request then saves, asks or cancels.
+  ///
+  /// Overriding this (rather than `windowShouldClose`) leaves the window
+  /// delegate that macos_window_utils installs untouched.
+  override func performClose(_ sender: Any?) {
+    NSApp.terminate(sender)
+  }
 }
 
 /// Saves documents for the Dart `MacAtomicWriter`. Under the App Sandbox

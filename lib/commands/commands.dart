@@ -47,16 +47,20 @@ final class FreenoteCommands {
 
   bool isEnabled(CommandId id) {
     final s = app.session;
+    // Nothing may change the document behind an alert or sheet, and no
+    // second flow may start while one runs. Quit has its own guard.
+    if (app.modalOpen && id != CommandId.quit && id != CommandId.about) {
+      return false;
+    }
+    final idle = !app.busy;
     return switch (id) {
-      CommandId.newDocument ||
-      CommandId.open ||
-      CommandId.about ||
-      CommandId.quit => true,
+      CommandId.newDocument || CommandId.open => idle,
+      CommandId.about || CommandId.quit => true,
       CommandId.minimize => false,
       CommandId.close ||
       CommandId.save ||
       CommandId.duplicate ||
-      CommandId.saveAs ||
+      CommandId.saveAs => idle && s != null,
       CommandId.cut ||
       CommandId.copy ||
       CommandId.paste ||

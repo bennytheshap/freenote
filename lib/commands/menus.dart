@@ -194,7 +194,10 @@ PlatformMenu _recentMenu(FreenoteCommands commands) {
             for (var i = 0; i < items.length; i++)
               PlatformMenuItem(
                 label: labels[i],
-                onSelected: () => commands.app.openRecent(items[i]),
+                // Opening a recent is an Open: off behind a dialog or flow.
+                onSelected: commands.isEnabled(CommandId.open)
+                    ? () => commands.app.openRecent(items[i])
+                    : null,
               ),
           ],
         ),
@@ -598,7 +601,7 @@ class _RecentsRowState extends State<_RecentsRow> {
                       _Row(
                         label: labels[i],
                         hint: null,
-                        enabled: true,
+                        enabled: widget.commands.isEnabled(CommandId.open),
                         onTap: () {
                           widget.onDone();
                           app.openRecent(items[i]);

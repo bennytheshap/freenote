@@ -300,6 +300,19 @@ void main() {
       expect(await recovery.pending(), isEmpty);
     });
 
+    test('an unexpected error cancels the quit with an alert and does not '
+        'block the next quit', () async {
+      final s = await savedSession('a.freenote');
+      final app = makeApp(s);
+      app.notes.pending = () => throw StateError('boom');
+      expect(await app.prepareToQuit(), isFalse);
+      expect(alerts.errors, hasLength(1));
+      expect(alerts.errors.single.reason, contains('boom'));
+      expect(app.busy, isFalse);
+      app.notes.pending = null;
+      expect(await app.prepareToQuit(), isTrue);
+    });
+
     test('quit while another close is in progress is cancelled', () async {
       final s = DocumentSession.untitled();
       addSlide(s);
