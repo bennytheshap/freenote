@@ -6,12 +6,14 @@ macOS, in-window menu elsewhere).
 
 ## Status
 
-Early development. The app shell works on macOS: create, open, save, save as
-and duplicate `.freenote` documents, edit slides and presenter notes, undo and
-redo, autosave with crash recovery for untitled decks, and a recent files list
-that uses security-scoped bookmarks under the App Sandbox. The document model
-lives in `packages/freenote_core` (pure Dart, no Flutter). Finder
-double-click opening is not implemented yet.
+Early development. The app supports creating, opening, saving, saving as and duplicating `.freenote` documents, managing slides and presenter notes, and full canvas editing:
+
+- **Objects:** insert text boxes, 7 preset shapes (rectangle, rounded rectangle, ellipse, triangle, arrow, star, line), and images (from the file picker or drag-and-drop onto the canvas).
+- **Canvas interaction:** click/shift-click/marquee selection, dragging with smart alignment & equal-spacing guides and live measurement labels, Alt-drag duplication, rotated 8-handle resize & rotate, in-place rich-text editing, grouping/ungrouping, z-order, lock/unlock, and cross-slide/cross-deck copy/paste.
+- **Format inspector:** **Style** (color/gradient fill, border, drop shadow, opacity), **Text** (font, bold/italic/underline, size, color, alignment, lists & indent, line spacing, auto-grow), **Image** (shape masks, non-destructive crop mode, reset, description, pixel dimensions), and **Arrange** (size with constrain proportions, position, rotation, flip, order, align/distribute, group, lock).
+- **Reliability:** undo/redo across every operation, autosave with crash recovery for untitled decks, and security-scoped bookmarks for recent files under the macOS App Sandbox.
+
+The document model lives in `packages/freenote_core` (pure Dart, no Flutter). Finder double-click opening, themes/layouts, animations, presenting mode, and PDF export are planned for later milestones.
 
 ## Prerequisites
 

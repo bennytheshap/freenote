@@ -21,7 +21,7 @@ class FreenoteToolBar extends ToolBar {
     required List<ToolbarEntry> entries,
   }) : super(
          title: Text(titleText, maxLines: 1, overflow: TextOverflow.ellipsis),
-         titleWidth: 150,
+         titleWidth: 110,
          actions: [for (final e in entries) _toMacosItem(e)],
        );
 
@@ -59,7 +59,7 @@ class FreenoteToolBar extends ToolBar {
             ]
           : null,
     ),
-    ToolbarKind.spacer => const ToolBarSpacer(spacerUnits: 1),
+    ToolbarKind.spacer => const ToolBarSpacer(spacerUnits: 0.5),
     ToolbarKind.modeToggle => CustomToolbarItem(
       inToolbarBuilder: (_) => _ModeToggle(
         mode: entry.mode!,

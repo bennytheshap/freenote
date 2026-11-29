@@ -6,7 +6,10 @@ class MainFlutterWindow: NSWindow {
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
+    var windowFrame = self.frame
+    if windowFrame.width < 1280 || windowFrame.height < 800 {
+      windowFrame.size = NSSize(width: 1280, height: 800)
+    }
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
