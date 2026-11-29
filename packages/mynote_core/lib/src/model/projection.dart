@@ -15,7 +15,9 @@ import 'values.dart';
 /// model object's `unknown`, so seeding the result writes them back.
 /// `geometry_ext` and `slide_object_ext` become [Geometry.unknown] and
 /// [SlideObject.unknown].
-/// Deleted nodes and nodes of unknown type are skipped.
+/// Deleted nodes are skipped. Nodes of unknown type under `layouts` or
+/// `slides` are skipped; under `contents` or `children` they project as an
+/// [UnknownObject] holding their props (other than the slide object ones).
 Presentation projectPresentation(DocStore store) {
   final node = store.node(kPresentationId);
   if (node == null) return Presentation();
@@ -73,10 +75,10 @@ Slide _slide(DocStore store, NodeView node) {
 
 List<SlideObject> _objects(DocStore store, ObjectId parent, String list) => [
   for (final id in store.children(parent, list))
-    ?_object(store, store.node(id)!),
+    _object(store, store.node(id)!),
 ];
 
-SlideObject? _object(DocStore store, NodeView node) {
+SlideObject _object(DocStore store, NodeView node) {
   final r = PropReader(node.props, node.type);
   final sourceKind =
       r.read(Prop.sourceKind, sourceKindFromJson) ?? SourceKind.user;
@@ -86,6 +88,18 @@ SlideObject? _object(DocStore store, NodeView node) {
   );
   final isVisible = r.read(Prop.isVisible, parseBool) ?? true;
   final slideObjectExt = r.read(Prop.slideObjectExt, parseMap) ?? const {};
+  SlideObject slideObject(CanvasObject object) => SlideObject(
+    id: node.id,
+    sourceKind: sourceKind,
+    placeholderType: placeholderType,
+    isVisible: isVisible,
+    object: object,
+    unknown: slideObjectExt,
+  );
+  if (!_canvasTypes.contains(node.type)) {
+    // A type from a newer version: keep every other prop verbatim.
+    return slideObject(UnknownObject(variant: node.type, raw: r.unknown));
+  }
   final geometry = Geometry(
     position: r.read(Prop.position, vec2FromJson) ?? (x: 0, y: 0),
     size: r.read(Prop.size, size2FromJson) ?? (width: 0, height: 0),
@@ -160,16 +174,14 @@ SlideObject? _object(DocStore store, NodeView node) {
         unknown: r.unknown,
       );
     default:
-      // shortcut: nodes of types from newer versions are skipped; keep them
-      // once the model has a generic "unknown object" variant.
-      return null;
+      throw StateError('unreachable: ${node.type}');
   }
-  return SlideObject(
-    id: node.id,
-    sourceKind: sourceKind,
-    placeholderType: placeholderType,
-    isVisible: isVisible,
-    object: object,
-    unknown: slideObjectExt,
-  );
+  return slideObject(object);
 }
+
+const _canvasTypes = {
+  NodeType.textbox,
+  NodeType.shape,
+  NodeType.image,
+  NodeType.group,
+};

@@ -282,14 +282,74 @@ void main() {
     expect(o.object.unknown, {'other': 1});
   });
 
-  test('nodes of unknown type in a list are skipped', () {
+  test('nodes of unknown type in a list project as UnknownObject', () {
     final editor = newEditor();
     editor.transact('Build', (tx) {
       final slide = addDeckWithSlide(tx);
-      tx.create('chart', parent: slide, list: ListName.contents);
+      tx.create(
+        'chart',
+        parent: slide,
+        list: ListName.contents,
+        props: {
+          Prop.sourceKind: 'placeholder',
+          Prop.placeholderType: 'object',
+          Prop.isVisible: false,
+          Prop.slideObjectExt: {'build': 'fade'},
+          'series': [1, 2],
+        },
+      );
       tx.create(NodeType.group, parent: slide, list: ListName.contents);
     });
     final contents = projectPresentation(editor.store).slides.single.contents;
-    expect(contents.map((o) => o.object), [isA<Group>()]);
+    expect(contents.map((o) => o.object), [isA<UnknownObject>(), isA<Group>()]);
+    final chart = contents.first;
+    expect(chart.sourceKind, SourceKind.placeholder);
+    expect(chart.placeholderType, PlaceholderType.object);
+    expect(chart.isVisible, isFalse);
+    expect(chart.unknown, {'build': 'fade'});
+    final object = chart.object as UnknownObject;
+    expect(object.variant, 'chart');
+    expect(object.raw, {
+      'series': [1, 2],
+    });
+  });
+
+  test('unknown object variant round-trips through seed and project', () {
+    final chart = SlideObject(
+      id: 'chart-1',
+      placeholderType: PlaceholderType.object,
+      sourceKind: SourceKind.placeholder,
+      unknown: const {'build_in': 'wipe'},
+      object: UnknownObject(
+        variant: 'chart',
+        raw: const {
+          'type_identifier': 'org.mynote.content.chart',
+          'geometry': {
+            'position': {'x': 1, 'y': 2},
+            'size': {'width': 3, 'height': 4},
+            'rotation': 0,
+          },
+          'series': [
+            {'label': 'Q1', 'value': 3},
+          ],
+        },
+      ),
+    );
+    final deck = Presentation(
+      slides: [
+        Slide(id: 'slide-1', contents: [chart]),
+      ],
+    );
+    final editor = newEditor();
+    editor.transact('Import', (tx) => seedPresentation(tx, deck));
+    final node = editor.store.node('chart-1')!;
+    expect(node.type, 'chart');
+    expect(node.props['series'], [
+      {'label': 'Q1', 'value': 3},
+    ]);
+    expect(node.props.containsKey(Prop.position), isFalse);
+    final projected = projectPresentation(editor.store);
+    expect(projected.toJson(), deck.toJson());
+    expect(projected, deck);
   });
 }

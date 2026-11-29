@@ -1,7 +1,8 @@
 // JSON conventions: see the comment at the top of values.dart. Structural
 // errors that still throw [FormatException]: a missing `id` (slide, layout,
 // slide object) or `layouts`/`slides`/`contents`/`children` list, and a
-// canvas object that is not exactly one recognised variant key.
+// canvas object that does not have exactly one variant key. An unrecognised
+// single variant key becomes an [UnknownObject].
 
 import 'json_helpers.dart';
 import 'schema.dart';
@@ -386,6 +387,8 @@ final class SlideObject {
 
 /// Something drawn on the canvas. JSON is a one-key union:
 /// `{"textbox"|"shape"|"image"|"group": {"geometry", "opacity", "locked", …}}`.
+/// Any other single key (a variant from a newer version) is an
+/// [UnknownObject], kept verbatim.
 sealed class CanvasObject {
   CanvasObject({
     required this.geometry,
@@ -396,6 +399,9 @@ sealed class CanvasObject {
 
   factory CanvasObject.fromJson(Object? json) {
     final (variant, value) = oneKeyUnion(json, 'canvas object');
+    if (!_knownVariants.contains(variant)) {
+      return UnknownObject(variant: variant, raw: asMap(value, variant));
+    }
     final r = PropReader(asMap(value, variant), variant);
     final geometry =
         r.read('geometry', Geometry.fromJson) ??
@@ -467,9 +473,11 @@ sealed class CanvasObject {
           unknown: r.unknown,
         );
       default:
-        badShape('canvas object variant textbox|shape|image|group', variant);
+        throw StateError('unreachable: $variant');
     }
   }
+
+  static const _knownVariants = {'textbox', 'shape', 'image', 'group'};
 
   final Geometry geometry;
 
@@ -478,7 +486,8 @@ sealed class CanvasObject {
   final bool locked;
   final Map<String, Object?> unknown;
 
-  /// The union key: `textbox`, `shape`, `image` or `group`.
+  /// The union key: `textbox`, `shape`, `image` or `group` (or, for an
+  /// [UnknownObject], whatever key the file used).
   String get variant;
 
   /// The variant-specific fields, without the common ones or [unknown].
@@ -675,4 +684,64 @@ final class Group extends CanvasObject {
 
   @override
   int get hashCode => Object.hash(_commonHash, deepEquality.hash(children));
+}
+
+/// A canvas object of a variant this version does not know (for example
+/// `{"chart": {…}}` from a newer 1.x file), kept so it is written back
+/// unchanged.
+///
+/// JSON: `{variant: raw}`, exactly as read. In the store it is a node whose
+/// type is [variant] and whose props are the entries of [raw].
+///
+/// [geometry], [opacity] and [locked] are read leniently from [raw] (with
+/// their usual defaults) so a UI can at least show where the object is;
+/// they are not written separately and [unknown] is always empty.
+final class UnknownObject extends CanvasObject {
+  factory UnknownObject({
+    required String variant,
+    required Map<String, Object?> raw,
+  }) {
+    final r = PropReader(raw, variant);
+    return UnknownObject._(
+      variant,
+      Map.unmodifiable(raw),
+      geometry:
+          r.read('geometry', Geometry.fromJson) ??
+          Geometry(position: (x: 0, y: 0), size: (width: 0, height: 0)),
+      opacity: r.read('opacity', parseDouble) ?? 1,
+      locked: r.read('locked', parseBool) ?? false,
+    );
+  }
+
+  UnknownObject._(
+    this.variant,
+    this.raw, {
+    required super.geometry,
+    required super.opacity,
+    required super.locked,
+  });
+
+  @override
+  final String variant;
+
+  /// The variant's value exactly as read.
+  final Map<String, Object?> raw;
+
+  @override
+  Map<String, Object?> variantJson() => {...raw};
+
+  @override
+  Map<String, Object?> toJson() => {variant: variantJson()};
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnknownObject &&
+      other.variant == variant &&
+      deepEquality.equals(other.raw, raw);
+
+  @override
+  int get hashCode => Object.hash(variant, deepEquality.hash(raw));
+
+  @override
+  String toString() => 'UnknownObject($variant, $raw)';
 }

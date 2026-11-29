@@ -10,7 +10,9 @@ import 'values.dart';
 /// written. Each object's `unknown` entries are written as props after its
 /// known fields, so a raw value kept under a known key wins over the
 /// field's default. [Geometry.unknown] and [SlideObject.unknown] go into the
-/// `geometry_ext` and `slide_object_ext` registers when non-empty.
+/// `geometry_ext` and `slide_object_ext` registers when non-empty. An
+/// [UnknownObject] becomes a node whose type is its variant, with its slide
+/// object props and the entries of [UnknownObject.raw] as props.
 void seedPresentation(TxBuilder tx, Presentation p) {
   tx.create(
     NodeType.presentation,
@@ -62,6 +64,23 @@ void _seedObjects(
 ) {
   for (final o in objects) {
     final c = o.object;
+    final slideObjectProps = {
+      Prop.sourceKind: o.sourceKind.name,
+      Prop.placeholderType: ?o.placeholderType?.jsonName,
+      Prop.isVisible: o.isVisible,
+      if (o.unknown.isNotEmpty) Prop.slideObjectExt: o.unknown,
+    };
+    if (c is UnknownObject) {
+      // The raw entries are the node's props, as they were in the file.
+      tx.create(
+        c.variant,
+        id: o.id,
+        parent: parent,
+        list: list,
+        props: {...slideObjectProps, ...c.raw},
+      );
+      continue;
+    }
     final (String type, Map<String, Object?> specific) = switch (c) {
       Textbox() => (
         NodeType.textbox,
@@ -93,6 +112,7 @@ void _seedObjects(
         },
       ),
       Group() => (NodeType.group, const <String, Object?>{}),
+      UnknownObject() => throw StateError('handled above'),
     };
     tx.create(
       type,
@@ -100,16 +120,13 @@ void _seedObjects(
       parent: parent,
       list: list,
       props: {
-        Prop.sourceKind: o.sourceKind.name,
-        Prop.placeholderType: ?o.placeholderType?.jsonName,
-        Prop.isVisible: o.isVisible,
+        ...slideObjectProps,
         Prop.position: vec2ToJson(c.geometry.position),
         Prop.size: size2ToJson(c.geometry.size),
         Prop.rotation: c.geometry.rotation,
         Prop.opacity: c.opacity,
         Prop.locked: c.locked,
         if (c.geometry.unknown.isNotEmpty) Prop.geometryExt: c.geometry.unknown,
-        if (o.unknown.isNotEmpty) Prop.slideObjectExt: o.unknown,
         ...specific,
         ...c.unknown,
       },
