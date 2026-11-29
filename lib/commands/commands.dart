@@ -114,7 +114,13 @@ final class FreenoteCommands {
           }
         }
       case CommandId.delete:
-        s!.deleteSlides();
+        // Backspace is also the delete-slide shortcut; in a text field it
+        // must edit the text instead.
+        if (_editingText) {
+          _toFocus(const DeleteCharacterIntent(forward: false));
+        } else {
+          s!.deleteSlides();
+        }
       case CommandId.newSlide:
         s!.newSlide();
       case CommandId.duplicateSlide:
@@ -252,6 +258,13 @@ final class FreenoteCommands {
       return kZoomLevels.where((l) => l > now + eps).firstOrNull;
     }
     return kZoomLevels.where((l) => l < now - eps).lastOrNull;
+  }
+
+  /// Whether keyboard focus is in an editable text field.
+  bool get _editingText {
+    final context = primaryFocus?.context;
+    return context != null &&
+        context.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
   /// Sends [intent] to the focused widget; false if nothing there handles it.
