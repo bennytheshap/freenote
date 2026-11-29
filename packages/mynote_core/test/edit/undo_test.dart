@@ -200,4 +200,59 @@ void main() {
     expect(editor.store.children(deck, 'slides'), [slide]);
     expect(editor.store.node(slide)!.props, {'title': 'Hi', 'opacity': 0.5});
   });
+
+  test('undo after remote write between own writes keeps remote value', () {
+    final (editor, undo) = setup(actor: 'A');
+    late ObjectId n;
+    editor.transact('Add', (tx) => n = tx.create('shape'));
+    editor.transact('Set A1', (tx) => tx.set(n, 'x', 'A1'));
+    final a1 = editor.store.stampOf(n, 'x')!;
+    editor.applyRemote([SetProp(OpStamp(a1.counter + 1, 'B'), n, 'x', 'B')]);
+    editor.transact('Set A2', (tx) => tx.set(n, 'x', 'A2'));
+
+    undo.undo();
+    expect(editor.store.valueOf(n, 'x'), 'B');
+    undo.undo();
+    expect(editor.store.valueOf(n, 'x'), 'B');
+
+    // Undoing Set A1 changed nothing, so only Set A2 can be redone.
+    expect(undo.undoLabel, 'Add');
+    expect(undo.redoLabel, 'Set A2');
+    undo.redo();
+    expect(editor.store.valueOf(n, 'x'), 'A2');
+    expect(undo.canRedo, isFalse);
+    undo.undo();
+    expect(editor.store.valueOf(n, 'x'), 'B');
+  });
+
+  test('undo that skips every key pushes no redo entry', () {
+    final (editor, undo) = setup(actor: 'A');
+    late ObjectId n;
+    editor.transact('Add', (tx) => n = tx.create('shape', props: {'x': 0}));
+    editor.transact('Move X', (tx) => tx.set(n, 'x', 10));
+    final mine = editor.store.stampOf(n, 'x')!;
+    editor.applyRemote([SetProp(OpStamp(mine.counter + 1, 'B'), n, 'x', 20)]);
+
+    final u = undo.undo()!;
+    expect(u.ops, isEmpty);
+    expect(undo.canRedo, isFalse);
+    expect(undo.redoLabel, isNull);
+    expect(undo.undoLabel, 'Add');
+  });
+
+  test('redo that skips every key pushes no undo entry', () {
+    final (editor, undo) = setup(actor: 'A');
+    late ObjectId n;
+    editor.transact('Add', (tx) => n = tx.create('shape', props: {'x': 0}));
+    editor.transact('Move X', (tx) => tx.set(n, 'x', 10));
+    undo.undo();
+    final mine = editor.store.stampOf(n, 'x')!;
+    editor.applyRemote([SetProp(OpStamp(mine.counter + 1, 'B'), n, 'x', 20)]);
+
+    final r = undo.redo()!;
+    expect(r.ops, isEmpty);
+    expect(editor.store.valueOf(n, 'x'), 20);
+    expect(undo.undoLabel, 'Add');
+    expect(undo.canRedo, isFalse);
+  });
 }
