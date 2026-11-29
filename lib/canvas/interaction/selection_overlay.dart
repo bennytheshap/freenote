@@ -66,9 +66,15 @@ class CanvasSelectionOverlay extends StatelessWidget {
       final box = f == null
           ? null
           : controller.gestureFrame ?? frameBoxWith(f, preview);
-      final handles = f != null && f.hasHandles && isFiniteGeometry(box!)
+      final rawHandles = f != null && f.hasHandles && isFiniteGeometry(box!)
           ? handleSpecsFor(box, scale)
           : const <HandleSpec>[];
+      final handles = controller.mode == CanvasMode.crop
+          ? [
+              for (final h in rawHandles)
+                if (h.handle is! RotateHandle) h,
+            ]
+          : rawHandles;
       final badgeAt = f != null && f.locked && isFiniteGeometry(f.box)
           ? rotatedBounds(f.box).topRight * scale
           : null;

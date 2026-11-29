@@ -16,6 +16,8 @@ import '../../shell/canvas/slide_view.dart';
 import '../canvas_controller.dart';
 import '../geometry_math.dart';
 import '../media_images.dart';
+import '../object_views/image_view.dart';
+import '../object_views/resource_image.dart';
 import '../text_edit/text_edit_session.dart';
 import '../text_edit/text_editor_overlay.dart';
 import 'click_counter.dart';
@@ -82,7 +84,31 @@ class CanvasInteractionState extends State<CanvasInteraction> {
 
   CanvasController _newController() =>
       CanvasController(session: widget.session, scale: () => widget.scale)
-        ..addListener(_syncEdit);
+        ..addListener(_onController);
+
+  void _onController() {
+    _syncEdit();
+    _syncCropFromController();
+  }
+
+  void _syncCropFromController() {
+    final app = _app;
+    if (app == null) return;
+    final current = _controller.cropObject;
+    if (app.cropObject != current) {
+      app.setCropObject(current);
+    }
+  }
+
+  void _syncCropFromApp() {
+    final want = _app?.cropObject;
+    if (want == _controller.cropObject) return;
+    if (want == null) {
+      _controller.endCrop();
+    } else if (_controller.beginCrop(want)) {
+      _focus.requestFocus();
+    }
+  }
 
   @override
   void initState() {
@@ -159,6 +185,7 @@ class CanvasInteractionState extends State<CanvasInteraction> {
     }
     if (app.modalOpen) _cancel();
     if (app.pendingTextEdit != null) _takeEditRequest();
+    _syncCropFromApp();
   }
 
   // ----------------------------------------------------------- text editing
@@ -423,6 +450,11 @@ class CanvasInteractionState extends State<CanvasInteraction> {
         _closeEdit(commit: true, refocus: true);
         return KeyEventResult.handled;
       }
+      if (_controller.mode == CanvasMode.crop) {
+        _controller.endCrop();
+        _app?.setCropObject(null);
+        return KeyEventResult.handled;
+      }
       if (_controller.gesture is! IdleGesture) {
         _cancel();
         return KeyEventResult.handled;
@@ -519,6 +551,16 @@ class CanvasInteractionState extends State<CanvasInteraction> {
                   ),
                 ),
                 Positioned.fill(
+                  child: _CropOverlay(
+                    controller: _controller,
+                    session: widget.session,
+                    slide: widget.slide.id,
+                    scale: scale,
+                    media: widget.media,
+                    images: widget.images ?? _app?.images,
+                  ),
+                ),
+                Positioned.fill(
                   child: CanvasSelectionOverlay(
                     controller: _controller,
                     session: widget.session,
@@ -595,4 +637,115 @@ class MarqueePainter extends CustomPainter {
   @override
   bool shouldRepaint(MarqueePainter old) =>
       old.rect != rect || old.scale != scale;
+}
+
+/// While [CanvasMode.crop] is active, draws the full source image faintly
+/// beyond the crop frame and the live cropped image inside the frame so both
+/// panning and frame-resizing preview smoothly without writing to the store.
+class _CropOverlay extends StatelessWidget {
+  const _CropOverlay({
+    required this.controller,
+    required this.session,
+    required this.slide,
+    required this.scale,
+    required this.media,
+    required this.images,
+  });
+
+  final CanvasController controller;
+  final DocumentSession session;
+  final core.ObjectId slide;
+  final double scale;
+  final MediaLookup? media;
+  final MediaImages? images;
+
+  @override
+  Widget build(BuildContext context) {
+    final imgs = images;
+    if (imgs == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, session]),
+      builder: (context, _) {
+        final id = controller.cropObject;
+        if (id == null) return const SizedBox.shrink();
+        final loc = core.locateObject(session.presentation, id);
+        if (loc == null ||
+            loc.slide?.id != slide ||
+            loc.object.object is! core.ImageObject) {
+          return const SizedBox.shrink();
+        }
+        final imgObj = loc.object.object as core.ImageObject;
+        final frameGeom = controller.preview[id] ?? imgObj.geometry;
+        final liveCrop = controller.cropPreview ?? imgObj.crop;
+        final fullGeom = fullImageGeometry(frameGeom, liveCrop);
+        return IgnorePointer(
+          child: ResourceImage(
+            resource: imgObj.resource,
+            media: media,
+            images: imgs,
+            builder: (_, decoded) => Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _positionedImage(
+                  geometry: fullGeom,
+                  scale: scale,
+                  child: Opacity(
+                    opacity: 0.35,
+                    child: CustomPaint(
+                      painter: ImagePainter(
+                        image: decoded,
+                        crop: core.CropRect.full,
+                      ),
+                      size: Size.infinite,
+                    ),
+                  ),
+                ),
+                _positionedImage(
+                  geometry: frameGeom,
+                  scale: scale,
+                  child: CustomPaint(
+                    painter: ImagePainter(
+                      image: decoded,
+                      crop: liveCrop,
+                      mask: imgObj.mask,
+                      stroke: imgObj.stroke,
+                    ),
+                    size: Size.infinite,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static Widget _positionedImage({
+    required core.Geometry geometry,
+    required double scale,
+    required Widget child,
+  }) {
+    Widget body = child;
+    if (geometry.flipHorizontal || geometry.flipVertical) {
+      body = Transform.scale(
+        scaleX: geometry.flipHorizontal ? -1 : 1,
+        scaleY: geometry.flipVertical ? -1 : 1,
+        child: body,
+      );
+    }
+    if (geometry.rotation != 0) {
+      body = Transform.rotate(
+        angle: -geometry.rotation * 3.141592653589793 / 180,
+        child: body,
+      );
+    }
+    return Positioned(
+      left: geometry.position.x * scale,
+      top: geometry.position.y * scale,
+      width: geometry.size.width * scale,
+      height: geometry.size.height * scale,
+      child: body,
+    );
+  }
 }

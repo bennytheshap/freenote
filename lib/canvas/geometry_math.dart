@@ -256,3 +256,132 @@ core.Geometry? sanitizeGeometry(core.Geometry g) {
     rotation: _normalizeDegrees(g.rotation),
   );
 }
+
+// ---------------------------------------------------------------- crop math
+
+/// Minimum fraction of the source image width/height kept by [resizeCrop].
+const kMinCropFraction = 0.05;
+
+/// Pans [c] by [delta] (unrotated object-local slide points) for an image
+/// currently displayed in [box]. Dragging right reveals more of the left of
+/// the source image (so `left` decreases). Stays inside the unit square.
+core.CropRect panCrop(core.CropRect c, Offset delta, Size box) {
+  if (!c.isValid ||
+      !delta.dx.isFinite ||
+      !delta.dy.isFinite ||
+      box.width <= 0 ||
+      box.height <= 0) {
+    return c;
+  }
+  final fullW = box.width / c.width;
+  final fullH = box.height / c.height;
+  final maxLeft = math.max(0.0, 1.0 - c.width);
+  final maxTop = math.max(0.0, 1.0 - c.height);
+  final left = (c.left - delta.dx / fullW).clamp(0.0, maxLeft).toDouble();
+  final top = (c.top - delta.dy / fullH).clamp(0.0, maxTop).toDouble();
+  return core.CropRect(
+    left: left,
+    top: top,
+    width: c.width,
+    height: c.height,
+    unknown: c.unknown,
+  );
+}
+
+/// Resizes [c] by dragging handle [h] by [delta] (unrotated object-local
+/// slide points) for an image displayed in [box] whose source pixels have size
+/// [source]. Keeps the result inside the unit square, never below 5% per side
+/// ([kMinCropFraction]), and preserves the displayed pixel scale when paired
+/// with [cropFrameGeometry].
+core.CropRect resizeCrop(
+  core.CropRect c,
+  Handle h,
+  Offset delta,
+  Size box,
+  Size source,
+) {
+  if (!c.isValid ||
+      !delta.dx.isFinite ||
+      !delta.dy.isFinite ||
+      box.width <= 0 ||
+      box.height <= 0 ||
+      source.width <= 0 ||
+      source.height <= 0) {
+    return c;
+  }
+  final fullW = box.width / c.width;
+  final fullH = box.height / c.height;
+  final dx = delta.dx / fullW;
+  final dy = delta.dy / fullH;
+  final minW = math.min(kMinCropFraction, 1.0);
+  final minH = math.min(kMinCropFraction, 1.0);
+
+  var left = c.left;
+  var top = c.top;
+  var right = c.left + c.width;
+  var bottom = c.top + c.height;
+
+  switch (h) {
+    case Handle.topLeft || Handle.left || Handle.bottomLeft:
+      left = (left + dx).clamp(0.0, right - minW).toDouble();
+    case Handle.topRight || Handle.right || Handle.bottomRight:
+      right = (right + dx).clamp(left + minW, 1.0).toDouble();
+    case Handle.top || Handle.bottom:
+      break;
+  }
+  switch (h) {
+    case Handle.topLeft || Handle.top || Handle.topRight:
+      top = (top + dy).clamp(0.0, bottom - minH).toDouble();
+    case Handle.bottomLeft || Handle.bottom || Handle.bottomRight:
+      bottom = (bottom + dy).clamp(top + minH, 1.0).toDouble();
+    case Handle.left || Handle.right:
+      break;
+  }
+  return core.CropRect(
+    left: left,
+    top: top,
+    width: (right - left).clamp(minW, 1.0 - left).toDouble(),
+    height: (bottom - top).clamp(minH, 1.0 - top).toDouble(),
+    unknown: c.unknown,
+  );
+}
+
+/// The frame geometry corresponding to [newCrop] when [oldGeom] displayed
+/// [oldCrop], keeping the source image's position and scale fixed on the slide.
+core.Geometry cropFrameGeometry(
+  core.Geometry oldGeom,
+  core.CropRect oldCrop,
+  core.CropRect newCrop,
+) {
+  if (!isFiniteGeometry(oldGeom) ||
+      !oldCrop.isValid ||
+      !newCrop.isValid ||
+      oldGeom.size.width <= 0 ||
+      oldGeom.size.height <= 0) {
+    return oldGeom;
+  }
+  final fullW = oldGeom.size.width / oldCrop.width;
+  final fullH = oldGeom.size.height / oldCrop.height;
+  final newW = math.max(newCrop.width * fullW, kMinObjectSize);
+  final newH = math.max(newCrop.height * fullH, kMinObjectSize);
+  final leftLocal = (newCrop.left - oldCrop.left) * fullW;
+  final topLocal = (newCrop.top - oldCrop.top) * fullH;
+  final oldCenterLocal = Offset(
+    oldGeom.size.width / 2,
+    oldGeom.size.height / 2,
+  );
+  final newCenterLocal = Offset(leftLocal + newW / 2, topLocal + newH / 2);
+  final newCenter =
+      objectCenter(oldGeom) +
+      _rotate(newCenterLocal - oldCenterLocal, oldGeom.rotation);
+  return _with(
+    oldGeom,
+    position: (x: newCenter.dx - newW / 2, y: newCenter.dy - newH / 2),
+    size: (width: newW, height: newH),
+  );
+}
+
+/// The slide-space geometry of the uncropped full source image when
+/// [frameGeom] displays [crop].
+core.Geometry fullImageGeometry(core.Geometry frameGeom, core.CropRect crop) =>
+    cropFrameGeometry(frameGeom, crop, core.CropRect.full);

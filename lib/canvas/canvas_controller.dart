@@ -37,6 +37,9 @@ final class Modifiers {
 /// Screen pixels a press must travel before it becomes a drag.
 const kDragThreshold = 3.0;
 
+/// The interaction mode of a [CanvasController].
+enum CanvasMode { normal, crop }
+
 // ------------------------------------------------------------ gesture states
 
 /// The state of the single pointer gesture a [CanvasController] tracks.
@@ -193,6 +196,56 @@ final class RotateGesture extends CanvasGesture {
   final bool moved;
 }
 
+/// Panning the crop rectangle inside the image in [CanvasMode.crop].
+final class CropPanGesture extends CanvasGesture {
+  const CropPanGesture({
+    required this.slide,
+    required this.object,
+    required this.start,
+    required this.revision,
+    required this.geometry,
+    required this.startCrop,
+    required this.currentCrop,
+    this.moved = false,
+  });
+
+  final core.ObjectId slide;
+  final core.ObjectId object;
+  final Offset start;
+  final int revision;
+  final core.Geometry geometry;
+  final core.CropRect startCrop;
+  final core.CropRect currentCrop;
+  final bool moved;
+}
+
+/// Dragging one of the 8 resize handles in [CanvasMode.crop].
+final class CropResizeGesture extends CanvasGesture {
+  const CropResizeGesture({
+    required this.slide,
+    required this.object,
+    required this.start,
+    required this.revision,
+    required this.handle,
+    required this.startGeometry,
+    required this.startCrop,
+    required this.currentGeometry,
+    required this.currentCrop,
+    this.moved = false,
+  });
+
+  final core.ObjectId slide;
+  final core.ObjectId object;
+  final Offset start;
+  final int revision;
+  final Handle handle;
+  final core.Geometry startGeometry;
+  final core.CropRect startCrop;
+  final core.Geometry currentGeometry;
+  final core.CropRect currentCrop;
+  final bool moved;
+}
+
 // --------------------------------------------------------------- controller
 
 /// The canvas's pointer gesture state machine: click and marquee selection,
@@ -268,18 +321,28 @@ final class CanvasController extends ChangeNotifier {
     _ => null,
   };
 
-  /// A move, marquee, resize or rotate is in progress.
+  /// A move, marquee, resize, rotate or crop is in progress.
   bool get dragging =>
       _gesture is MoveGesture ||
       _gesture is MarqueeGesture ||
       _gesture is ResizeGesture ||
-      _gesture is RotateGesture;
+      _gesture is RotateGesture ||
+      _gesture is CropPanGesture ||
+      _gesture is CropResizeGesture;
 
-  /// The selection frame box while a resize or rotate runs (for a
+  /// The selection frame box while a resize, rotate or crop-resize runs (for a
   /// multi-selection rotate it carries the rotation, which nothing
   /// stores), or null.
   core.Geometry? get gestureFrame => switch (_gesture) {
     ResizeGesture(:final current) || RotateGesture(:final current) => current,
+    CropResizeGesture(:final currentGeometry) => currentGeometry,
+    _ => null,
+  };
+
+  /// The live crop rectangle while panning or resizing a crop, or null.
+  core.CropRect? get cropPreview => switch (_gesture) {
+    CropPanGesture(:final currentCrop) ||
+    CropResizeGesture(:final currentCrop) => currentCrop,
     _ => null,
   };
 
@@ -300,7 +363,9 @@ final class CanvasController extends ChangeNotifier {
   FrameHandle? handleAt(Offset slidePoint) {
     final f = handleFrame;
     if (f == null) return null;
-    return _handleOf(f, slidePoint);
+    final h = _handleOf(f, slidePoint);
+    if (mode == CanvasMode.crop && h is RotateHandle) return null;
+    return h;
   }
 
   /// [handleAtPoint] on [f], with the targets' boxes as the body (inside
@@ -377,12 +442,67 @@ final class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  core.ObjectId? _cropObject;
+
+  /// The current mode: [CanvasMode.crop] while cropping an image, else
+  /// [CanvasMode.normal].
+  CanvasMode get mode =>
+      _cropObject != null ? CanvasMode.crop : CanvasMode.normal;
+
+  /// The image object currently in crop mode, or null.
+  core.ObjectId? get cropObject => _cropObject;
+
+  /// Whether [id] can enter crop mode: a live, unlocked [core.ImageObject] on
+  /// the focused slide.
+  bool canEnterCrop(core.ObjectId id) {
+    final l = core.locateObject(session.presentation, id);
+    if (l == null || l.slide == null || l.slide!.id != session.focusedSlide) {
+      return false;
+    }
+    final o = l.object.object;
+    if (o is! core.ImageObject) return false;
+    return !o.locked && !l.ancestors.any((a) => a.object.locked);
+  }
+
+  /// Enters crop mode for [id] (selecting it alone if needed); returns false
+  /// when [id] cannot be cropped (locked, non-image, missing).
+  bool beginCrop(core.ObjectId id) {
+    if (_disposed || !canEnterCrop(id)) return false;
+    cancel();
+    endTextEdit();
+    final slide = session.focusedSlide!;
+    final sel = session.selection;
+    if (!(sel is ObjectSelection &&
+        sel.slide == slide &&
+        sel.objects.length == 1 &&
+        sel.objects.contains(id))) {
+      session.select(ObjectSelection(slide, {id}));
+    }
+    if (_cropObject == id) return true;
+    _cropObject = id;
+    notifyListeners();
+    return true;
+  }
+
+  /// Leaves crop mode, cancelling any in-progress crop drag without edits.
+  void endCrop() {
+    if (_disposed || _cropObject == null) return;
+    cancel();
+    _cropObject = null;
+    notifyListeners();
+  }
+
   void pointerDown(Offset slidePoint, Modifiers m, {int clickCount = 1}) {
     if (_disposed) return;
     if (_gesture is! IdleGesture) cancel();
     final slide = _focused;
     if (slide == null) return;
     final revision = session.revision;
+    if (_cropObject != null) {
+      if (_handleCropPointerDown(slide.id, slidePoint, revision)) return;
+      // Clicking outside the cropped image leaves crop mode and falls through.
+      endCrop();
+    }
     if (_startHandleGesture(slide.id, slidePoint, revision)) return;
     final current = _selectedIds(slide.id);
     final path = _hitPath(slide.contents, slidePoint);
@@ -449,6 +569,10 @@ final class CanvasController extends ChangeNotifier {
         _resizeTo(g, slidePoint, m);
       case RotateGesture g:
         _rotateTo(g, slidePoint, m);
+      case CropPanGesture g:
+        _cropPanTo(g, slidePoint);
+      case CropResizeGesture g:
+        _cropResizeTo(g, slidePoint);
       case MarqueeGesture g:
         _gesture = MarqueeGesture(
           slide: g.slide,
@@ -489,6 +613,19 @@ final class CanvasController extends ChangeNotifier {
         final box = _rotatedBox(g.frame, slidePoint, m) ?? g.current;
         _reset();
         if (g.moved) _commitTransform(g.frame, box, 'Rotate');
+      case CropPanGesture():
+        final crop = _pannedCrop(g, slidePoint);
+        _reset();
+        if (g.moved && crop != g.startCrop) {
+          _commitCrop(g.object, crop, null);
+        }
+      case CropResizeGesture():
+        final (crop, geom) = _resizedCrop(g, slidePoint);
+        _reset();
+        if (g.moved &&
+            (crop != g.startCrop || !_sameGeometry(geom, g.startGeometry))) {
+          _commitCrop(g.object, crop, geom);
+        }
     }
   }
 
@@ -504,6 +641,7 @@ final class CanvasController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _editing = null;
+    _cropObject = null;
     _gesture = const IdleGesture();
     _preview = const {};
     _guides = const [];
@@ -514,6 +652,127 @@ final class CanvasController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ transitions
+
+  /// Handles a pointer press while in [CanvasMode.crop]: dragging a resize
+  /// handle resizes the crop frame, dragging inside pans the crop, and
+  /// clicking outside returns false so the caller leaves crop mode.
+  bool _handleCropPointerDown(core.ObjectId slide, Offset p, int revision) {
+    final id = _cropObject;
+    if (id == null || !canEnterCrop(id)) return false;
+    final sel = session.selection;
+    if (sel is! ObjectSelection ||
+        sel.slide != slide ||
+        sel.objects.length != 1 ||
+        sel.objects.single != id) {
+      return false;
+    }
+    final loc = core.locateObject(session.presentation, id);
+    if (loc == null || loc.object.object is! core.ImageObject) return false;
+    final img = loc.object.object as core.ImageObject;
+    final g = img.geometry;
+    final f = handleFrame;
+    if (f != null && f.slide == slide) {
+      final h = _handleOf(f, p);
+      if (h is ResizeHandle) {
+        _gesture = CropResizeGesture(
+          slide: slide,
+          object: id,
+          start: p,
+          revision: revision,
+          handle: h.handle,
+          startGeometry: g,
+          startCrop: img.crop,
+          currentGeometry: g,
+          currentCrop: img.crop,
+        );
+        notifyListeners();
+        return true;
+      }
+    }
+    if (hitObject(g, p)) {
+      _gesture = CropPanGesture(
+        slide: slide,
+        object: id,
+        start: p,
+        revision: revision,
+        geometry: g,
+        startCrop: img.crop,
+        currentCrop: img.crop,
+      );
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  Offset _localDelta(core.Geometry g, Offset start, Offset p) {
+    if (!p.dx.isFinite || !p.dy.isFinite) return Offset.zero;
+    return toObjectSpace(g, p) - toObjectSpace(g, start);
+  }
+
+  core.CropRect _pannedCrop(CropPanGesture g, Offset p) {
+    final d = _localDelta(g.geometry, g.start, p);
+    return panCrop(
+      g.startCrop,
+      d,
+      Size(g.geometry.size.width, g.geometry.size.height),
+    );
+  }
+
+  (core.CropRect, core.Geometry) _resizedCrop(CropResizeGesture g, Offset p) {
+    final d = _localDelta(g.startGeometry, g.start, p);
+    final box = Size(g.startGeometry.size.width, g.startGeometry.size.height);
+    final crop = resizeCrop(g.startCrop, g.handle, d, box, box);
+    final geom = cropFrameGeometry(g.startGeometry, g.startCrop, crop);
+    return (crop, geom);
+  }
+
+  void _cropPanTo(CropPanGesture g, Offset p) {
+    if (!_pastThreshold(g.moved, g.start, p)) return;
+    final next = _pannedCrop(g, p);
+    _gesture = CropPanGesture(
+      slide: g.slide,
+      object: g.object,
+      start: g.start,
+      revision: g.revision,
+      geometry: g.geometry,
+      startCrop: g.startCrop,
+      currentCrop: next,
+      moved: true,
+    );
+    notifyListeners();
+  }
+
+  void _cropResizeTo(CropResizeGesture g, Offset p) {
+    if (!_pastThreshold(g.moved, g.start, p)) return;
+    final (crop, geom) = _resizedCrop(g, p);
+    if (!isFiniteGeometry(geom)) return;
+    _gesture = CropResizeGesture(
+      slide: g.slide,
+      object: g.object,
+      start: g.start,
+      revision: g.revision,
+      handle: g.handle,
+      startGeometry: g.startGeometry,
+      startCrop: g.startCrop,
+      currentGeometry: geom,
+      currentCrop: crop,
+      moved: true,
+    );
+    _preview = {g.object: geom};
+    notifyListeners();
+  }
+
+  void _commitCrop(
+    core.ObjectId id,
+    core.CropRect crop,
+    core.Geometry? geometry,
+  ) {
+    final propValue = crop == core.CropRect.full ? null : crop.toJson();
+    session.setPropsAndGeometry('Crop Image', id, {
+      core.Prop.crop: propValue,
+    }, geometry: geometry);
+  }
 
   /// Starts a resize or rotate when [p] is on a handle of the selection
   /// frame. The press leaves the selection as it is.
@@ -893,6 +1152,8 @@ final class CanvasController extends ChangeNotifier {
       MarqueeGesture(:final revision) ||
       ResizeGesture(:final revision) ||
       RotateGesture(:final revision) ||
+      CropPanGesture(:final revision) ||
+      CropResizeGesture(:final revision) ||
       InertGesture(:final revision) => revision,
     };
     if (r == null || r == session.revision) return false;

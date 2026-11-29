@@ -79,7 +79,13 @@ void main() {
     expect(s.selection, ObjectSelection(s.focusedSlide!, {o.id}));
     expect(s.undo.undoLabel, 'Insert Text');
     expect(app.textEdit, isNotNull, reason: 'editing the new box');
-    expect(find.byType(EditableText), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('canvas')),
+        matching: find.byType(EditableText),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the shape pull-down lists seven presets and inserts one', (

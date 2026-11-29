@@ -8,6 +8,7 @@ import '../../app/scope.dart';
 import '../../document/selection.dart';
 import 'arrange_panel.dart';
 import 'document_inspector.dart';
+import 'image_panel.dart';
 import 'slide_inspector.dart';
 import 'style_panel.dart';
 import 'text_panel.dart';
@@ -93,6 +94,7 @@ class Inspector extends StatelessWidget {
               session: session,
               app: app,
             ),
+            'Image' when session != null => ImagePanel(session: session),
             'Arrange' when session != null => ArrangePanel(session: session),
             _ => _Hint(tab),
           },

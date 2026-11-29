@@ -351,4 +351,74 @@ void main() {
     expect((tc[2] + tc[3]) / 2, near(mid));
     expect(t.size.width, closeTo(100, 1e-9));
   });
+
+  group('crop math', () {
+    test('panCrop stays inside the unit square', () {
+      final c = core.CropRect(left: 0.2, top: 0.25, width: 0.5, height: 0.5);
+      // Dragging right reveals more of the left of the image (left decreases).
+      final right = panCrop(c, const Offset(40, 0), const Size(200, 200));
+      expect(right.left, closeTo(0.1, 1e-9));
+      expect(right.width, closeTo(0.5, 1e-9));
+      expect(right.top, closeTo(0.25, 1e-9));
+
+      // Huge pan clamps inside [0, 1 - width] x [0, 1 - height].
+      final farRight = panCrop(
+        c,
+        const Offset(10000, 10000),
+        const Size(200, 200),
+      );
+      expect(farRight.left, closeTo(0, 1e-9));
+      expect(farRight.top, closeTo(0, 1e-9));
+      expect(farRight.width, closeTo(0.5, 1e-9));
+      expect(farRight.height, closeTo(0.5, 1e-9));
+
+      final farLeft = panCrop(
+        c,
+        const Offset(-10000, -10000),
+        const Size(200, 200),
+      );
+      expect(farLeft.left, closeTo(0.5, 1e-9));
+      expect(farLeft.top, closeTo(0.5, 1e-9));
+      expect(farLeft.left + farLeft.width, closeTo(1.0, 1e-9));
+      expect(farLeft.top + farLeft.height, closeTo(1.0, 1e-9));
+    });
+
+    test('resizeCrop never goes below 5% and keeps displayed scale', () {
+      final c = core.CropRect.full;
+      final box = const Size(200, 100);
+      final source = const Size(400, 200);
+
+      // Drag left edge far past right edge: width clamps to 5%.
+      final minCrop = resizeCrop(
+        c,
+        Handle.left,
+        const Offset(500, 0),
+        box,
+        source,
+      );
+      expect(minCrop.width, closeTo(0.05, 1e-9));
+      expect(minCrop.left, closeTo(0.95, 1e-9));
+      expect(minCrop.isValid, isTrue);
+
+      // Drag right edge inward by 50 pt -> crop width = 0.75.
+      final next = resizeCrop(
+        c,
+        Handle.right,
+        const Offset(-50, 0),
+        box,
+        source,
+      );
+      expect(next.left, closeTo(0.0, 1e-9));
+      expect(next.width, closeTo(0.75, 1e-9));
+
+      // Frame geometry changes with crop so displayed scale (pt per source px) is constant.
+      final oldG = geo(100, 100, 200, 100);
+      final newG = cropFrameGeometry(oldG, c, next);
+      final oldScaleX = oldG.size.width / (c.width * source.width);
+      final newScaleX = newG.size.width / (next.width * source.width);
+      expect(newScaleX, closeTo(oldScaleX, 1e-9));
+      expect(newG.size.width, closeTo(150, 1e-9));
+      expect(newG.position.x, closeTo(100, 1e-9));
+    });
+  });
 }

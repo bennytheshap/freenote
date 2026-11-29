@@ -15,6 +15,7 @@ import '../document/image_inserter.dart';
 import '../document/object_clipboard.dart';
 import '../document/object_commands.dart';
 import '../document/recent_files.dart';
+import '../document/selection.dart';
 import '../shell/alerts.dart';
 import 'editor_flush.dart';
 import 'scope.dart';
@@ -147,6 +148,43 @@ final class AppState extends ChangeNotifier {
   /// The pending [requestTextEdit] without clearing it.
   ObjectId? get pendingTextEdit => _textEditRequest?.object;
 
+  ObjectId? _cropObject;
+
+  /// The image object currently in crop mode, or null.
+  ObjectId? get cropObject {
+    final id = _cropObject;
+    if (id == null || !canCropSelection) return null;
+    final sel = _session!.selection as ObjectSelection;
+    return sel.objects.single == id ? id : null;
+  }
+
+  /// Whether the current selection can enter crop mode: exactly one unlocked
+  /// [ImageObject] on the focused slide, and no modal open.
+  bool get canCropSelection {
+    final s = _session;
+    if (s == null || modalOpen) return false;
+    final sel = s.selection;
+    if (sel is! ObjectSelection || sel.objects.length != 1) return false;
+    final l = locateObject(s.presentation, sel.objects.single);
+    if (l == null || l.slide?.id != sel.slide) return false;
+    final o = l.object.object;
+    if (o is! ImageObject) return false;
+    return !o.locked && !l.ancestors.any((a) => a.object.locked);
+  }
+
+  /// Enters or leaves crop mode. Passing null leaves crop mode; passing an id
+  /// enters only when [canCropSelection] holds for that id.
+  void setCropObject(ObjectId? id) {
+    if (id != null) {
+      if (!canCropSelection) return;
+      final sel = _session!.selection as ObjectSelection;
+      if (sel.objects.single != id) return;
+    }
+    if (_cropObject == id) return;
+    _cropObject = id;
+    notifyListeners();
+  }
+
   bool _canvasFocused = false;
 
   /// Whether the slide canvas holds keyboard focus. Select All, Copy, Cut
@@ -190,6 +228,7 @@ final class AppState extends ChangeNotifier {
     final oldPath = old?.path;
     old?.removeListener(notifyListeners);
     _session = next;
+    _cropObject = null;
     next?.addListener(notifyListeners);
     final auto = services.autosaver;
     if (next == null) {
