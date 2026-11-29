@@ -16,11 +16,12 @@ import '../../shell/canvas/slide_view.dart';
 import '../canvas_controller.dart';
 import '../media_images.dart';
 import 'click_counter.dart';
-import 'selection_outline.dart';
+import '../selection_frame.dart';
+import 'selection_overlay.dart';
 
 /// The interactive canvas: [slide] painted at [scale] with pointer
-/// selection, dragging and marquee (a [CanvasController]), keyboard nudge
-/// and a selection outline.
+/// selection, dragging, marquee, resize and rotate handles (a
+/// [CanvasController]), keyboard nudge and the [CanvasSelectionOverlay].
 ///
 /// It must wrap exactly the slide-sized box, so a pointer's local position
 /// divided by [scale] is slide space. The gesture is cancelled (nothing
@@ -147,6 +148,7 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
       _modifiers(),
       clickCount: count,
     );
+    _updateCursor(e.localPosition);
   }
 
   void _onMove(PointerMoveEvent e) {
@@ -162,6 +164,7 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
     // A press after a drag starts a new click run.
     if (_controller.dragging) _clicks.reset();
     _controller.pointerUp(_slidePoint(e.localPosition), _modifiers());
+    _updateCursor(e.localPosition);
   }
 
   void _onCancel(PointerCancelEvent e) {
@@ -174,11 +177,37 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
     _controller.cancel();
   }
 
-  void _onHover(PointerEvent e) {
-    final c = _controller.canDragAt(_slidePoint(e.localPosition))
-        ? SystemMouseCursors.move
-        : SystemMouseCursors.basic;
+  void _onHover(PointerEvent e) => _updateCursor(e.localPosition);
+
+  /// Grabbing while rotating; the handle's resize cursor while resizing;
+  /// otherwise the hovered handle's cursor, move over a draggable object
+  /// or the arrow.
+  void _updateCursor(Offset local) {
+    final p = _slidePoint(local);
+    final c = switch (_controller.gesture) {
+      RotateGesture() => SystemMouseCursors.grabbing,
+      ResizeGesture(:final handle, :final current) => resizeCursorFor(
+        handle,
+        current.rotation,
+      ),
+      _ => _idleCursor(p),
+    };
     if (c != _cursor) setState(() => _cursor = c);
+  }
+
+  MouseCursor _idleCursor(Offset p) {
+    _controller.hover(p);
+    return switch (_controller.hoveredHandle) {
+      RotateHandle() => SystemMouseCursors.grab,
+      ResizeHandle(:final handle) => resizeCursorFor(
+        handle,
+        _controller.handleFrame?.box.rotation ?? 0,
+      ),
+      null =>
+        _controller.canDragAt(p)
+            ? SystemMouseCursors.move
+            : SystemMouseCursors.basic,
+    };
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -233,6 +262,8 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
           onPointerUp: _onUp,
           onPointerCancel: _onCancel,
           child: Stack(
+            // Handles and the lock badge may reach past the slide's edge.
+            clipBehavior: Clip.none,
             children: [
               // Only the slide rebuilds as the preview changes.
               ListenableBuilder(
@@ -247,16 +278,11 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
                 ),
               ),
               Positioned.fill(
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([_controller, widget.session]),
-                  builder: (context, _) => SelectionOutline(
-                    geometries: selectedGeometries(
-                      widget.session,
-                      widget.slide.id,
-                      _controller.preview,
-                    ),
-                    scale: scale,
-                  ),
+                child: CanvasSelectionOverlay(
+                  controller: _controller,
+                  session: widget.session,
+                  slide: widget.slide.id,
+                  scale: scale,
                 ),
               ),
               Positioned.fill(
