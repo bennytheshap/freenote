@@ -8,6 +8,7 @@ import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/slide_commands.dart';
 import 'package:freenote/shell/editor_window.dart';
+import 'package:freenote/shell/macos_shell.dart';
 import 'package:freenote/shell/toolbar.dart';
 import 'package:freenote/shell/start_view.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -31,7 +32,12 @@ Future<void> settle(WidgetTester t) async {
 Future<AppState> pumpApp(WidgetTester t, {DocumentSession? session}) async {
   useWindow(t);
   final app = AppState.forTest(session ?? DocumentSession.untitled());
-  await t.pumpWidget(FreenoteApp(state: app, home: const EditorWindow()));
+  await t.pumpWidget(
+    FreenoteApp(
+      state: app,
+      home: const EditorWindow(shell: MacosShell()),
+    ),
+  );
   await settle(t);
   return app;
 }

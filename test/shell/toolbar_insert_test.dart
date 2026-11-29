@@ -9,6 +9,7 @@ import 'package:freenote/document/document_io.dart';
 import 'package:freenote/document/file_dialogs.dart';
 import 'package:freenote/shell/alerts.dart';
 import 'package:freenote/shell/editor_window.dart';
+import 'package:freenote/shell/macos_shell.dart';
 import 'package:freenote/app/icons.dart';
 import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/selection.dart';
@@ -44,7 +45,12 @@ Future<AppState> pumpWith(
 ) async {
   useWindow(t);
   final app = AppState.forTest(s, services: services);
-  await t.pumpWidget(FreenoteApp(state: app, home: const EditorWindow()));
+  await t.pumpWidget(
+    FreenoteApp(
+      state: app,
+      home: const EditorWindow(shell: MacosShell()),
+    ),
+  );
   await settle(t);
   return app;
 }
