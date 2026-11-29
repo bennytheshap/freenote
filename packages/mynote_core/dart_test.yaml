@@ -1,0 +1,3 @@
+tags:
+  perf:
+    description: Timing tests; skip with --exclude-tags perf.

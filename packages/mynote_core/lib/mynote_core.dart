@@ -8,6 +8,8 @@ export 'src/crdt/ops.dart';
 export 'src/ids.dart';
 export 'src/edit/editor.dart';
 export 'src/edit/undo.dart';
+export 'src/format/atomic_write.dart' show writeFileAtomically;
+export 'src/format/mynote_package.dart';
 export 'src/format/snapshot_json.dart';
 export 'src/model/model.dart';
 export 'src/model/projection.dart';
