@@ -7,6 +7,7 @@ import '../document/document_session.dart';
 import '../document/object_commands.dart';
 import '../document/selection.dart';
 import 'geometry_math.dart';
+import 'selection_frame.dart';
 
 /// Modifier keys held during a pointer event. [command] is ⌘ on macOS and
 /// Ctrl elsewhere.
@@ -135,14 +136,60 @@ final class InertGesture extends CanvasGesture {
   final int revision;
 }
 
+/// Dragging a resize [handle] of the selection [frame].
+final class ResizeGesture extends CanvasGesture {
+  const ResizeGesture({
+    required this.slide,
+    required this.start,
+    required this.revision,
+    required this.handle,
+    required this.frame,
+    required this.current,
+  });
+
+  final core.ObjectId slide;
+  final Offset start;
+  final int revision;
+  final Handle handle;
+
+  /// The selection frame (and its targets) as it was at the press.
+  final SelectionFrame frame;
+
+  /// The frame box as dragged so far.
+  final core.Geometry current;
+}
+
+/// Dragging the rotate handle of the selection [frame].
+final class RotateGesture extends CanvasGesture {
+  const RotateGesture({
+    required this.slide,
+    required this.start,
+    required this.revision,
+    required this.frame,
+    required this.current,
+  });
+
+  final core.ObjectId slide;
+  final Offset start;
+  final int revision;
+
+  /// The selection frame (and its targets) as it was at the press.
+  final SelectionFrame frame;
+
+  /// The frame box as rotated so far.
+  final core.Geometry current;
+}
+
 // --------------------------------------------------------------- controller
 
 /// The canvas's pointer gesture state machine: click and marquee selection,
-/// moving and alt-duplicating objects. Pure Dart; points are in slide space.
+/// moving and alt-duplicating objects, and resizing or rotating the
+/// selection by its handles. Pure Dart; points are in slide space.
 ///
-/// Nothing is written to the document while a gesture runs; [preview] and
-/// [marquee] show it. A move or duplicate commits as one edit at
-/// [pointerUp]; a marquee writes only the selection. [cancel] (and
+/// Nothing is written to the document while a gesture runs; [preview],
+/// [gestureFrame] and [marquee] show it. A move, duplicate, resize or
+/// rotate commits as one edit at [pointerUp]; a marquee writes only the
+/// selection. [cancel] (and
 /// [dispose]) end any gesture without writing anything.
 final class CanvasController extends ChangeNotifier {
   CanvasController({required this.session, required this.scale});
@@ -154,6 +201,7 @@ final class CanvasController extends ChangeNotifier {
 
   CanvasGesture _gesture = const IdleGesture();
   Map<core.ObjectId, core.Geometry> _preview = const {};
+  FrameHandle? _hovered;
   bool _disposed = false;
 
   /// The current gesture.
@@ -172,8 +220,50 @@ final class CanvasController extends ChangeNotifier {
     _ => null,
   };
 
-  /// A move or marquee is in progress.
-  bool get dragging => _gesture is MoveGesture || _gesture is MarqueeGesture;
+  /// A move, marquee, resize or rotate is in progress.
+  bool get dragging =>
+      _gesture is MoveGesture ||
+      _gesture is MarqueeGesture ||
+      _gesture is ResizeGesture ||
+      _gesture is RotateGesture;
+
+  /// The selection frame box while a resize or rotate runs (for a
+  /// multi-selection rotate it carries the rotation, which nothing
+  /// stores), or null.
+  core.Geometry? get gestureFrame => switch (_gesture) {
+    ResizeGesture(:final current) || RotateGesture(:final current) => current,
+    _ => null,
+  };
+
+  /// The handle under the pointer as of the last [hover], or null.
+  FrameHandle? get hoveredHandle => _hovered;
+
+  /// The frame of the selection on the focused slide when it shows
+  /// handles, or null.
+  SelectionFrame? get handleFrame {
+    final slide = session.focusedSlide;
+    if (slide == null) return null;
+    final f = selectionFrameFor(session, slide);
+    return f != null && f.hasHandles ? f : null;
+  }
+
+  /// The handle of the selection frame a press at [slidePoint] would grab,
+  /// or null. Handles win over objects under them.
+  FrameHandle? handleAt(Offset slidePoint) {
+    final f = handleFrame;
+    if (f == null) return null;
+    return handleAtPoint(f.box, slidePoint, _safeScale());
+  }
+
+  /// Records the handle under a hovering (buttonless) pointer at
+  /// [slidePoint] in [hoveredHandle].
+  void hover(Offset slidePoint) {
+    if (_disposed) return;
+    final h = handleAt(slidePoint);
+    if (h == _hovered) return;
+    _hovered = h;
+    notifyListeners();
+  }
 
   /// Whether a press at [slidePoint] would hit an object that can be dragged
   /// (selectable, known and not effectively locked). For the cursor.
@@ -192,6 +282,7 @@ final class CanvasController extends ChangeNotifier {
     final slide = _focused;
     if (slide == null) return;
     final revision = session.revision;
+    if (_startHandleGesture(slide.id, slidePoint, revision)) return;
     final current = _selectedIds(slide.id);
     final path = _hitPath(slide.contents, slidePoint);
     if (path == null) {
@@ -241,6 +332,10 @@ final class CanvasController extends ChangeNotifier {
         _startDrag(g, slidePoint, m);
       case MoveGesture g:
         _moveTo(g, slidePoint);
+      case ResizeGesture g:
+        _resizeTo(g, slidePoint, m);
+      case RotateGesture g:
+        _rotateTo(g, slidePoint, m);
       case MarqueeGesture g:
         _gesture = MarqueeGesture(
           slide: g.slide,
@@ -273,6 +368,14 @@ final class CanvasController extends ChangeNotifier {
         final rect = Rect.fromPoints(g.start, slidePoint);
         _reset();
         _commitMarquee(g, rect);
+      case ResizeGesture():
+        final box = _resizedBox(g, slidePoint, m) ?? g.current;
+        _reset();
+        _commitTransform(g.frame, box, 'Resize');
+      case RotateGesture():
+        final box = _rotatedBox(g.frame, slidePoint, m) ?? g.current;
+        _reset();
+        _commitTransform(g.frame, box, 'Rotate');
     }
   }
 
@@ -289,11 +392,167 @@ final class CanvasController extends ChangeNotifier {
     if (_disposed) return;
     _gesture = const IdleGesture();
     _preview = const {};
+    _hovered = null;
     _disposed = true;
     super.dispose();
   }
 
   // ------------------------------------------------------------ transitions
+
+  /// Starts a resize or rotate when [p] is on a handle of the selection
+  /// frame. The press leaves the selection as it is.
+  bool _startHandleGesture(core.ObjectId slide, Offset p, int revision) {
+    final f = handleFrame;
+    if (f == null || f.slide != slide) return false;
+    final h = handleAtPoint(f.box, p, _safeScale());
+    switch (h) {
+      case null:
+        return false;
+      case ResizeHandle(:final handle):
+        _gesture = ResizeGesture(
+          slide: slide,
+          start: p,
+          revision: revision,
+          handle: handle,
+          frame: f,
+          current: f.box,
+        );
+      case RotateHandle():
+        _gesture = RotateGesture(
+          slide: slide,
+          start: p,
+          revision: revision,
+          frame: f,
+          current: f.box,
+        );
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// The frame box after dragging [g]'s handle to [p], or null for a
+  /// non-finite pointer or result. Modifiers are read on every move.
+  core.Geometry? _resizedBox(ResizeGesture g, Offset p, Modifiers m) {
+    if (!p.dx.isFinite || !p.dy.isFinite) return null;
+    final box = resizeByHandle(
+      g.frame.box,
+      g.handle,
+      p - g.start,
+      keepAspect: m.shift,
+      fromCenter: m.alt,
+    );
+    return isFiniteGeometry(box) ? box : null;
+  }
+
+  /// The frame box turned to the pointer at [p] (the absolute angle, so a
+  /// pointer on the rotate handle gives the current rotation), or null for
+  /// a non-finite pointer.
+  core.Geometry? _rotatedBox(SelectionFrame f, Offset p, Modifiers m) {
+    if (!p.dx.isFinite || !p.dy.isFinite) return null;
+    var angle = rotationFromPointer(f.box, p, snap: m.shift);
+    if (!angle.isFinite) return null;
+    final diff = (angle - f.box.rotation) % 360;
+    if (diff < 1e-9 || 360 - diff < 1e-9) angle = f.box.rotation;
+    return _withRotation(f.box, angle);
+  }
+
+  void _resizeTo(ResizeGesture g, Offset p, Modifiers m) {
+    final box = _resizedBox(g, p, m);
+    if (box == null) return;
+    _transformTo(
+      ResizeGesture(
+        slide: g.slide,
+        start: g.start,
+        revision: g.revision,
+        handle: g.handle,
+        frame: g.frame,
+        current: box,
+      ),
+    );
+  }
+
+  void _rotateTo(RotateGesture g, Offset p, Modifiers m) {
+    final box = _rotatedBox(g.frame, p, m);
+    if (box == null) return;
+    _transformTo(
+      RotateGesture(
+        slide: g.slide,
+        start: g.start,
+        revision: g.revision,
+        frame: g.frame,
+        current: box,
+      ),
+    );
+  }
+
+  /// Shows [g] (a resize or rotate) in [preview]: every target and its
+  /// descendants mapped to the gesture's current box.
+  void _transformTo(CanvasGesture g) {
+    final (f, box) = switch (g) {
+      ResizeGesture(:final frame, :final current) ||
+      RotateGesture(:final frame, :final current) => (frame, current),
+      _ => throw StateError('not a transform gesture'),
+    };
+    final preview = <core.ObjectId, core.Geometry>{};
+    for (final MapEntry(key: t, value: next) in _targetsFor(f, box).entries) {
+      preview[t.id] = next;
+      _previewChildren(t, t.object.geometry, next, preview);
+    }
+    if (!preview.values.every(isFiniteGeometry)) return;
+    _gesture = g;
+    _preview = preview;
+    notifyListeners();
+  }
+
+  /// Each target of [f] mapped to the new frame [box]: a single target
+  /// takes the box itself; several are each mapped by [applyTransform]
+  /// from the old frame to the new one.
+  static Map<core.SlideObject, core.Geometry> _targetsFor(
+    SelectionFrame f,
+    core.Geometry box,
+  ) => {
+    for (final t in f.targets)
+      t: f.single ? box : applyTransform(t.object.geometry, f.box, box),
+  };
+
+  /// The descendants of a group [o] mapped from [oldBox] to [newBox], as
+  /// [ObjectCommands.setGeometry] maps them (nested groups by the same
+  /// boxes).
+  static void _previewChildren(
+    core.SlideObject o,
+    core.Geometry oldBox,
+    core.Geometry newBox,
+    Map<core.ObjectId, core.Geometry> out,
+  ) {
+    final c = o.object;
+    if (c is! core.Group) return;
+    for (final child in c.children) {
+      final co = child.object;
+      if (co is core.UnknownObject) continue;
+      out[child.id] = applyTransform(co.geometry, oldBox, newBox);
+      _previewChildren(child, oldBox, newBox, out);
+    }
+  }
+
+  /// Commits a resize or rotate of [f] to [box] as one edit labelled
+  /// [label]; nothing when no target changes. Descendants of groups are
+  /// mapped by [ObjectCommands.setGeometry].
+  void _commitTransform(SelectionFrame f, core.Geometry box, String label) {
+    final finals = <core.ObjectId, core.Geometry>{};
+    var changed = false;
+    for (final MapEntry(key: t, value: next) in _targetsFor(f, box).entries) {
+      final g = repairedSize(next);
+      if (g == null) continue;
+      finals[t.id] = g;
+      if (!_sameGeometry(g, t.object.geometry)) changed = true;
+    }
+    if (!changed || finals.isEmpty) return;
+    try {
+      session.setGeometry(finals, label: label);
+    } on ArgumentError {
+      // Nothing was written; the gesture is already reset.
+    }
+  }
 
   void _startDrag(PendingGesture g, Offset p, Modifiers m) {
     if (g.target == null) {
@@ -393,6 +652,8 @@ final class CanvasController extends ChangeNotifier {
       PendingGesture(:final revision) ||
       MoveGesture(:final revision) ||
       MarqueeGesture(:final revision) ||
+      ResizeGesture(:final revision) ||
+      RotateGesture(:final revision) ||
       InertGesture(:final revision) => revision,
     };
     if (r == null || r == session.revision) return false;
@@ -513,4 +774,26 @@ final class CanvasController extends ChangeNotifier {
     }
     return out;
   }
+}
+
+/// [g] turned to [rotation] degrees; everything else kept.
+core.Geometry _withRotation(core.Geometry g, double rotation) => core.Geometry(
+  position: g.position,
+  size: g.size,
+  rotation: rotation,
+  flipHorizontal: g.flipHorizontal,
+  flipVertical: g.flipVertical,
+  positionUnknown: g.positionUnknown,
+  sizeUnknown: g.sizeUnknown,
+  unknown: g.unknown,
+);
+
+/// Whether [a] and [b] have the same box within floating-point noise.
+bool _sameGeometry(core.Geometry a, core.Geometry b) {
+  bool near(double x, double y) => (x - y).abs() <= 1e-9;
+  return near(a.position.x, b.position.x) &&
+      near(a.position.y, b.position.y) &&
+      near(a.size.width, b.size.width) &&
+      near(a.size.height, b.size.height) &&
+      near(a.rotation, b.rotation);
 }
