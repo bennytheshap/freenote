@@ -38,19 +38,28 @@ Presentation fullPresentation() {
         ],
       ),
       Paragraph(
-        ParagraphProperties(alignment: ParagraphAlignment.left, listLevel: 1),
+        ParagraphProperties(
+          alignment: ParagraphAlignment.left,
+          listLevel: 1,
+          listStyle: ListStyle.bullet,
+        ),
         [TextRun('bullet', CharacterProperties(italic: true))],
         unknown: const {'spacing_after': 6},
       ),
       Paragraph(
-        ParagraphProperties(alignment: ParagraphAlignment.right, listLevel: 2),
+        ParagraphProperties(
+          alignment: ParagraphAlignment.right,
+          listLevel: 2,
+          listStyle: ListStyle.number,
+        ),
         [TextRun('right', CharacterProperties(fontSize: 12.5))],
       ),
       Paragraph(
         ParagraphProperties(
           alignment: ParagraphAlignment.justified,
           listLevel: 0,
-          unknown: const {'line_spacing': 1.2},
+          lineSpacing: 1.5,
+          unknown: const {'hyphenation': 'auto'},
         ),
         [
           TextRun(
@@ -182,6 +191,7 @@ Presentation fullPresentation() {
             geometry: geo(100, 300),
             text: richText,
             stroke: Stroke.empty(),
+            autoGrow: false,
           ),
         ),
         SlideObject(

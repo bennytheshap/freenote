@@ -456,6 +456,7 @@ sealed class CanvasObject {
         final text = r.read('text', Text.fromJson) ?? Text(const []);
         final fill = r.read('fill', Fill.fromJson);
         final stroke = r.read('stroke', Stroke.fromJson);
+        final autoGrow = r.read('auto_grow', parseBool) ?? true;
         return Textbox(
           geometry: geometry,
           opacity: opacity,
@@ -463,6 +464,7 @@ sealed class CanvasObject {
           text: text,
           fill: fill,
           stroke: stroke,
+          autoGrow: autoGrow,
           unknown: r.unknown,
         );
       case 'shape':
@@ -564,12 +566,17 @@ final class Textbox extends CanvasObject {
     required this.text,
     this.fill,
     this.stroke,
+    this.autoGrow = true,
     super.unknown,
   });
 
   final Text text;
   final Fill? fill;
   final Stroke? stroke;
+
+  /// Whether the box grows in height to fit its text. JSON `auto_grow` is
+  /// written only when false.
+  final bool autoGrow;
 
   @override
   String get variant => 'textbox';
@@ -579,6 +586,7 @@ final class Textbox extends CanvasObject {
     'text': text.toJson(),
     'fill': ?fill?.toJson(),
     'stroke': ?stroke?.toJson(),
+    if (!autoGrow) 'auto_grow': false,
   };
 
   @override
@@ -587,10 +595,11 @@ final class Textbox extends CanvasObject {
       _sameCommon(other) &&
       other.text == text &&
       other.fill == fill &&
-      other.stroke == stroke;
+      other.stroke == stroke &&
+      other.autoGrow == autoGrow;
 
   @override
-  int get hashCode => Object.hash(_commonHash, text, fill, stroke);
+  int get hashCode => Object.hash(_commonHash, text, fill, stroke, autoGrow);
 }
 
 final class ShapeObject extends CanvasObject {

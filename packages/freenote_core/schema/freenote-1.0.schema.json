@@ -145,7 +145,8 @@
         "type_identifier": { "const": "org.getdown.freenote.content.textbox" },
         "text": { "$ref": "#/$defs/text" },
         "fill": { "$ref": "#/$defs/fill" },
-        "stroke": { "$ref": "#/$defs/stroke" }
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "auto_grow": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -377,6 +378,8 @@
         "type_identifier": { "const": "org.getdown.freenote.content.paragraph-properties" },
         "alignment": { "type": "string" },
         "list_level": { "type": "integer", "minimum": 0 },
+        "list_style": { "type": "string" },
+        "line_spacing": { "type": "number", "exclusiveMinimum": 0 },
         "style_name": { "type": "string" }
       },
       "additionalProperties": true

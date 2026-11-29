@@ -142,6 +142,7 @@ SlideObject _object(DocStore store, NodeView node) {
       final text = r.read(Prop.text, Text.fromJson) ?? Text(const []);
       final fill = r.read(Prop.fill, Fill.fromJson);
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
+      final autoGrow = r.read(Prop.autoGrow, parseBool) ?? true;
       object = Textbox(
         geometry: geometry,
         opacity: opacity,
@@ -149,6 +150,7 @@ SlideObject _object(DocStore store, NodeView node) {
         text: text,
         fill: fill,
         stroke: stroke,
+        autoGrow: autoGrow,
         unknown: _unknown(r),
       );
     case NodeType.shape:

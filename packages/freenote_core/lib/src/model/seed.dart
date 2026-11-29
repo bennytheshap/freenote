@@ -109,6 +109,7 @@ void _seedObjects(
           Prop.text: c.text.toJson(),
           Prop.fill: ?c.fill?.toJson(),
           Prop.stroke: ?c.stroke?.toJson(),
+          if (!c.autoGrow) Prop.autoGrow: false,
         },
       ),
       ShapeObject() => (

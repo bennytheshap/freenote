@@ -625,11 +625,27 @@ final class Geometry {
 
 enum ParagraphAlignment { left, center, right, justified }
 
-/// JSON: `{"alignment", "list_level", "style_name"?}`.
+/// The marker style of a list paragraph. JSON names are the enum names.
+/// An unrecognised name from a newer version reads as [none] and stays in
+/// the paragraph's `unknown`.
+enum ListStyle { none, bullet, number, letter }
+
+/// A line spacing multiplier: finite and greater than zero.
+double _parseLineSpacing(Object? v) {
+  final d = asDouble(v, 'line spacing');
+  if (!d.isFinite || d <= 0) badShape('a finite line spacing above 0', v);
+  return d;
+}
+
+/// JSON: `{"alignment", "list_level", "list_style"?, "line_spacing"?,
+/// "style_name"?}`. `list_style` is written only when not `none` and
+/// `line_spacing` only when not 1.0.
 final class ParagraphProperties {
   ParagraphProperties({
     this.alignment = ParagraphAlignment.left,
     this.listLevel = 0,
+    this.listStyle = ListStyle.none,
+    this.lineSpacing = 1.0,
     this.styleName,
     Map<String, Object?> unknown = const {},
   }) : unknown = Map.unmodifiable(unknown);
@@ -649,6 +665,13 @@ final class ParagraphProperties {
           ) ??
           ParagraphAlignment.left,
       listLevel: r.read('list_level', parseInt) ?? 0,
+      listStyle:
+          r.read(
+            'list_style',
+            (v) => enumByName(ListStyle.values, (e) => e.name, v, 'list style'),
+          ) ??
+          ListStyle.none,
+      lineSpacing: r.read('line_spacing', _parseLineSpacing) ?? 1.0,
       styleName: r.read('style_name', parseString),
       unknown: r.unknown,
     );
@@ -656,6 +679,10 @@ final class ParagraphProperties {
 
   final ParagraphAlignment alignment;
   final int listLevel;
+  final ListStyle listStyle;
+
+  /// Line height as a multiple of the font's natural line height.
+  final double lineSpacing;
 
   /// Null means no named paragraph style.
   final String? styleName;
@@ -664,6 +691,8 @@ final class ParagraphProperties {
   Map<String, Object?> toJson() => {
     'alignment': alignment.name,
     'list_level': listLevel,
+    if (listStyle != ListStyle.none) 'list_style': listStyle.name,
+    if (lineSpacing != 1.0) 'line_spacing': lineSpacing,
     'style_name': ?styleName,
     ...unknown,
   };
@@ -673,12 +702,20 @@ final class ParagraphProperties {
       other is ParagraphProperties &&
       other.alignment == alignment &&
       other.listLevel == listLevel &&
+      other.listStyle == listStyle &&
+      other.lineSpacing == lineSpacing &&
       other.styleName == styleName &&
       sameUnknown(other.unknown, unknown);
 
   @override
-  int get hashCode =>
-      Object.hash(alignment, listLevel, styleName, unknownHash(unknown));
+  int get hashCode => Object.hash(
+    alignment,
+    listLevel,
+    listStyle,
+    lineSpacing,
+    styleName,
+    unknownHash(unknown),
+  );
 }
 
 /// Character formatting. A null field means "inherit"; null fields are left

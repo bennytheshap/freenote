@@ -154,7 +154,8 @@ holding the model value's JSON shape (without `type_identifier`s).
   `is_visible`, `slide_object_ext` (extra slide-object keys), `position`
   (`{"x", "y"}` plus extra keys), `size`, `rotation`, `opacity`, `locked`,
   `geometry_ext` (extra geometry keys).
-- **textbox**: `text`, `fill`, `stroke`.
+- **textbox**: `text`, `fill`, `stroke`, `auto_grow` (bool; written only
+  when `false`).
 - **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`.
 - **image**: `resource`, `mask`, `stroke`, `shadow`, `description`.
 - **unknown variant**: `unknown_raw`, the variant's value from `main.json`,
@@ -162,6 +163,21 @@ holding the model value's JSON shape (without `type_identifier`s).
 
 The `*_ext` registers and `unknown_raw` hold values (maps or any JSON); they
 are written only when non-empty.
+
+### Optional text fields (omitted when default)
+
+These keys are optional and written only when they differ from the default,
+so files that never use them are unchanged and older 1.x readers keep them
+as unknown data:
+
+- paragraph properties `list_style`: `none` (default, omitted), `bullet`,
+  `number` or `letter`. A name this version does not know reads as `none`
+  and the raw value is kept and written back.
+- paragraph properties `line_spacing`: a number, finite and greater than 0
+  (a multiple of the natural line height; default `1.0`, omitted). Any
+  other value is ignored (1.0 applies) and kept raw.
+- textbox `auto_grow`: boolean, default `true` (omitted); written only as
+  `false`.
 
 ### Unknown keys: the `u:` prefix
 

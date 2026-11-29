@@ -89,6 +89,9 @@ abstract final class Prop {
 
   // Textbox, shape and image.
   static const text = 'text';
+
+  /// Bool, textbox only. Written only when false.
+  static const autoGrow = 'auto_grow';
   static const fill = 'fill';
   static const stroke = 'stroke';
   static const shadow = 'shadow';
