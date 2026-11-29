@@ -8,7 +8,6 @@ import 'package:freenote/app/app_state.dart';
 import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/main.dart' as app_main;
-import 'package:freenote/shell/editor_window.dart';
 import 'package:freenote/shell/toolbar.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
@@ -112,8 +111,8 @@ void main() {
     await waitFor(t, () => File(file).existsSync() && !state.session!.isDirty);
     expect(FreenoteToolBar.titleFor(state), 'Talk');
 
-    // Edit shortcuts act on the document, not on the notes text field.
-    Focus.of(t.element(find.byType(EditorWindow))).requestFocus();
+    // Focus leaves the notes field; global shortcuts must still work.
+    FocusManager.instance.primaryFocus?.unfocus();
     await t.pump(const Duration(milliseconds: 100));
     await chord(t, LogicalKeyboardKey.keyZ);
     expect(notesOf(2), '');

@@ -121,24 +121,28 @@ List<_Menu> _structure(TargetPlatform platform) {
 /// On macOS the menus are the native menu bar. Elsewhere an in-window bar
 /// sits above [child]; that needs an [Overlay] above this widget (any route
 /// provides one). Shortcuts work on both, from the same command table.
+///
+/// The app installs the shortcuts above the Navigator with
+/// [FreenoteShortcuts] and passes `shortcuts: false` here, so they keep
+/// working when focus is on the route's scope rather than inside [child].
 Widget buildMenus({
   required FreenoteCommands commands,
   required TargetPlatform platform,
   required Widget child,
+  bool shortcuts = true,
 }) {
-  final body = _Shortcuts(
-    commands: commands,
-    platform: platform,
-    child: platform == TargetPlatform.macOS
-        ? child
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InWindowMenuBar(commands: commands, platform: platform),
-              Expanded(child: child),
-            ],
-          ),
-  );
+  final menus = platform == TargetPlatform.macOS
+      ? child
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InWindowMenuBar(commands: commands, platform: platform),
+            Expanded(child: child),
+          ],
+        );
+  final body = !shortcuts
+      ? menus
+      : FreenoteShortcuts(commands: commands, platform: platform, child: menus);
   if (platform != TargetPlatform.macOS) return body;
   return ListenableBuilder(
     listenable: Listenable.merge([
@@ -225,12 +229,22 @@ class _CommandAction extends Action<CommandIntent> {
   }
 }
 
-class _Shortcuts extends StatelessWidget {
-  const _Shortcuts({
+/// Keyboard shortcuts for every command, from the command table. Key events
+/// bubble up the focus tree, so with this above the Navigator it receives
+/// them whatever holds focus; deeper shortcuts (text fields, the slide
+/// navigator) still win when their widget has focus.
+class FreenoteShortcuts extends StatelessWidget {
+  const FreenoteShortcuts({
+    super.key,
     required this.commands,
     required this.platform,
     required this.child,
+    this.autofocus = true,
   });
+
+  /// Whether to claim focus at first build (needed when this sits inside the
+  /// route, where nothing else would hold focus).
+  final bool autofocus;
 
   final FreenoteCommands commands;
   final TargetPlatform platform;
@@ -250,7 +264,7 @@ class _Shortcuts extends StatelessWidget {
       child: Actions(
         actions: {CommandIntent: _CommandAction(commands)},
         // Something must hold focus for shortcuts to fire when no field does.
-        child: Focus(autofocus: true, child: child),
+        child: autofocus ? Focus(autofocus: true, child: child) : child,
       ),
     );
   }

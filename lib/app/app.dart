@@ -39,12 +39,21 @@ class FreenoteApp extends StatelessWidget {
       navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'Freenote',
+      builder: state == null
+          ? null
+          : (context, child) => FreenoteShortcuts(
+              commands: FreenoteCommands(state),
+              platform: defaultTargetPlatform,
+              autofocus: false,
+              child: child ?? const SizedBox.shrink(),
+            ),
       // Menus go inside the route: the in-window bar needs its Overlay.
       home: state == null
           ? (home ?? const SizedBox.shrink())
           : buildMenus(
               commands: FreenoteCommands(state),
               platform: defaultTargetPlatform,
+              shortcuts: false, // installed above the Navigator, below
               child: home ?? const _Root(),
             ),
     );
