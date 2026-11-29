@@ -7,6 +7,7 @@ import '../../app/app_state.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../canvas/interaction/canvas_interaction.dart';
+import 'file_drop.dart';
 
 /// The scale at which [slide] fits [viewport] with [margin] on each side,
 /// never below 0.05.
@@ -22,7 +23,9 @@ const _kPadding = 40.0;
 
 /// One key per window (app state), so the interactive canvas keeps its
 /// state (focus, gesture) when a zoom-mode change reparents it.
-final _canvasKeys = Expando<GlobalKey>('canvas interaction');
+final _canvasKeys = Expando<GlobalKey<CanvasInteractionState>>(
+  'canvas interaction',
+);
 
 /// The grey work area showing the focused slide, fitted or at a fixed zoom.
 class CanvasViewport extends StatelessWidget {
@@ -73,8 +76,9 @@ class CanvasViewport extends StatelessWidget {
           };
           // The canvas reaches kCanvasOutset past the slide on every side
           // (grabbable handles); the visible layout is unchanged.
-          final view = CanvasInteraction(
-            key: _canvasKeys[app] ??= GlobalKey(),
+          final interactionKey = _canvasKeys[app] ??= GlobalKey();
+          final interaction = CanvasInteraction(
+            key: interactionKey,
             session: session!,
             slide: slide,
             slideSize: size,
@@ -84,6 +88,13 @@ class CanvasViewport extends StatelessWidget {
             decoration: const BoxDecoration(
               boxShadow: [BoxShadow(color: Color(0x33000000), spreadRadius: 1)],
             ),
+          );
+          final view = _DroppableCanvas(
+            app: app,
+            interactionKey: interactionKey,
+            slideSize: size,
+            scale: scale,
+            child: interaction,
           );
           if (zoom is ZoomFit) return Center(child: view);
           return SingleChildScrollView(
@@ -115,5 +126,81 @@ class CanvasViewport extends StatelessWidget {
       if (!context.mounted) return;
       if ((app.fitScale - value).abs() > 1e-6) app.fitScale = value;
     });
+  }
+}
+
+/// The interactive canvas as a drop target for image files: dropped files are
+/// inserted where they land, and a 2 px accent outline frames the slide while
+/// a file is dragged over.
+class _DroppableCanvas extends StatefulWidget {
+  const _DroppableCanvas({
+    required this.app,
+    required this.interactionKey,
+    required this.slideSize,
+    required this.scale,
+    required this.child,
+  });
+
+  final AppState app;
+  final GlobalKey<CanvasInteractionState> interactionKey;
+  final core.Size2 slideSize;
+  final double scale;
+  final Widget child;
+
+  @override
+  State<_DroppableCanvas> createState() => _DroppableCanvasState();
+}
+
+class _DroppableCanvasState extends State<_DroppableCanvas> {
+  final GlobalKey _targetKey = GlobalKey();
+  bool _hovering = false;
+
+  void _setHover(bool value) {
+    if (_hovering != value && mounted) setState(() => _hovering = value);
+  }
+
+  void _onDrop(List<DroppedFile> files, Offset local) {
+    final target = _targetKey.currentContext?.findRenderObject();
+    final canvas = widget.interactionKey.currentState;
+    if (target is! RenderBox || !target.attached || canvas == null) return;
+    final at = canvas.slidePointFromGlobal(target.localToGlobal(local));
+    // Never throws: the inserter reports every failure itself.
+    widget.app.insertDroppedImages(files, at);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ImageDropTarget(
+      onDrop: _onDrop,
+      onHover: _setHover,
+      child: KeyedSubtree(
+        key: _targetKey,
+        child: Stack(
+          children: [
+            widget.child,
+            if (_hovering)
+              Positioned(
+                left: kCanvasOutset,
+                top: kCanvasOutset,
+                width: widget.slideSize.width * widget.scale,
+                height: widget.slideSize.height * widget.scale,
+                child: const IgnorePointer(
+                  child: DecoratedBox(
+                    key: Key('drop_outline'),
+                    decoration: BoxDecoration(
+                      border: Border.fromBorderSide(
+                        BorderSide(
+                          color: FreenoteTheme.selectionAccent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -61,10 +61,11 @@ class CanvasInteraction extends StatefulWidget {
   final Decoration? decoration;
 
   @override
-  State<CanvasInteraction> createState() => _CanvasInteractionState();
+  State<CanvasInteraction> createState() => CanvasInteractionState();
 }
 
-class _CanvasInteractionState extends State<CanvasInteraction> {
+/// The state of a [CanvasInteraction]: public for [slidePointFromGlobal].
+class CanvasInteractionState extends State<CanvasInteraction> {
   late CanvasController _controller = _newController();
   final FocusNode _focus = FocusNode(debugLabel: 'canvas');
   final ClickCounter _clicks = ClickCounter();
@@ -106,12 +107,12 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   }
 
   @override
-  void didUpdateWidget(CanvasInteraction old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.session, widget.session)) {
-      // The old session was flushed before the swap; nothing to write.
+  void didUpdateWidget(CanvasInteraction oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      // The oldWidget session was flushed before the swap; nothing to write.
       _closeEditLater(commit: false);
-      old.session.removeListener(_onSession);
+      oldWidget.session.removeListener(_onSession);
       widget.session.addListener(_onSession);
       _controller.dispose();
       _controller = _newController();
@@ -299,6 +300,14 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
 
   Offset _slidePoint(Offset local) =>
       (local - const Offset(kCanvasOutset, kCanvasOutset)) / widget.scale;
+
+  /// The slide point (points, origin top-left of the slide) under the
+  /// [global] position, through the same mapping as pointer input (outset,
+  /// scale, and any scrolling the box sits in).
+  Offset slidePointFromGlobal(Offset global) {
+    final box = context.findRenderObject()! as RenderBox;
+    return _slidePoint(box.globalToLocal(global));
+  }
 
   static Modifiers _modifiers() {
     final k = HardwareKeyboard.instance;
