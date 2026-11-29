@@ -1,22 +1,33 @@
 name: CI
 
+# Pushes to the default branch, plus every pull request. A PR branch is
+# covered by its pull_request run, so it does not also run on push.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push to the same branch or PR cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analyze-test:
     name: Analyze & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
           channel: 'stable'
+          cache: true
       - name: Install dependencies
         run: flutter pub get
       - name: Check formatting
@@ -35,6 +46,7 @@ jobs:
   build-linux:
     name: Build Linux
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux desktop dependencies
@@ -45,6 +57,7 @@ jobs:
         with:
           flutter-version: '3.50.1'
           channel: 'stable'
+          cache: true
       - name: Install dependencies
         run: flutter pub get
       - name: Build Linux release
@@ -53,30 +66,43 @@ jobs:
         run: xvfb-run -a flutter test integration_test/app_flow_test.dart -d linux
 
   build-windows:
-    name: Build Windows
+    name: Build & Test Windows
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
+      # Keep LF endings so text fixtures and formatted sources match their
+      # Linux/macOS byte content (Windows runners default to autocrlf=true).
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
           channel: 'stable'
+          cache: true
       - name: Install dependencies
         run: flutter pub get
       - name: Build Windows release
         run: flutter build windows --release
-      - name: Run Windows tests
+      - name: Run app tests
         run: flutter test
+      - name: Test core package
+        working-directory: packages/freenote_core
+        run: |
+          dart pub get
+          dart test
 
   macos:
     name: Build & Test macOS
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
           channel: 'stable'
+          cache: true
       - name: Install dependencies
         run: flutter pub get
       - name: Build macOS release

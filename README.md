@@ -52,8 +52,17 @@ entitlement. The bundle id is `org.getdown.freenote`.
 ## Platforms
 
 - **macOS** is the reference platform (native `PlatformMenuBar`, `MacosWindow` shell, App Sandbox, security-scoped bookmarks, native atomic file writer).
-- **Windows and Linux** use the cross-platform `PlainShell` (in-window menu bar, plain resizable navigator/toolbar/inspector layout without native macOS plugins) and are configured to build and test in GitHub Actions CI (`.github/workflows/ci.yml`).
-- **Not yet hand-tested on Windows or Linux:** real desktop UI rendering, native file picker / file drop integration (`file_selector`, `desktop_drop`), font metrics, and keyboard shortcut ergonomics (e.g., `Ctrl+Alt` chords on EU/Linux layouts). The first CI run on Windows/Linux runners is expected to validate native CMake/GTK/Win32 plugin compilation and catch any remaining platform-specific test assumptions.
+- **Windows and Linux** use the cross-platform `PlainShell` (in-window menu bar, plain resizable navigator/toolbar/inspector layout without native macOS plugins) and a plain start view, and are configured to build and test in GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Not yet verified on Windows or Linux.** The CI workflow has never run: nothing has been pushed from the environment it was written in. No human has built or run the Windows or Linux app. Real desktop UI rendering, native file picker / file drop integration (`file_selector`, `desktop_drop`), font metrics, and keyboard shortcut ergonomics (e.g., `Ctrl+Alt` chords on EU/Linux layouts) are untested there. The first CI run is expected to validate native CMake/GTK/Win32 plugin compilation and catch any remaining platform-specific test assumptions.
+- **What was checked, on a macOS host only:** the whole widget-test suite was run with the Linux and the Windows UI selected through `FREENOTE_TEST_PLATFORM` (PlainShell, in-window menu bar, Ctrl shortcuts, plain start view), and the integration flows with the Linux UI. Native services (file writer, bookmarks, dialogs) still followed the macOS host in those runs. To reproduce:
+
+  ```sh
+  flutter test --dart-define=FREENOTE_TEST_PLATFORM=linux
+  flutter test --dart-define=FREENOTE_TEST_PLATFORM=windows
+  flutter test integration_test -d macos --dart-define=FREENOTE_TEST_PLATFORM=linux
+  ```
+
+  On a Linux machine the CI smoke test is `xvfb-run -a flutter test integration_test/app_flow_test.dart -d linux` (after `flutter build linux`); on Windows, `flutter test` and `flutter build windows`.
 
 ## Docs
 
