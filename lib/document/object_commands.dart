@@ -499,6 +499,49 @@ extension ObjectCommands on DocumentSession {
     });
   }
 
+  /// Writes the store [props] of [id] and, when given, its new [geometry]
+  /// with every enclosing group refitted, as ONE edit labelled [label]
+  /// (an auto-growing text box's text and height). A gone, unknown or
+  /// effectively locked object, or nothing changed, writes nothing. A
+  /// non-finite value or geometry throws [ArgumentError] and nothing is
+  /// written.
+  void setPropsAndGeometry(
+    String label,
+    core.ObjectId id,
+    Map<String, Object?> props, {
+    core.Geometry? geometry,
+  }) {
+    final l = core.locateObject(presentation, id);
+    if (l == null || !_movable(l)) return;
+    final store = editor.store;
+    final writes = <(core.ObjectId, String, Object?)>[];
+    for (final MapEntry(:key, :value) in props.entries) {
+      if (!_allFinite(value)) {
+        throw ArgumentError.value(value, key, 'must be finite');
+      }
+      if (!_jsonEquals(store.valueOf(id, key), value)) {
+        writes.add((id, key, value));
+      }
+    }
+    if (geometry != null) {
+      final g = sanitizeGeometry(geometry);
+      if (g == null) {
+        throw ArgumentError.value(
+          geometry,
+          'geometry',
+          'must be finite with a positive size',
+        );
+      }
+      writes.addAll(_geometryWrites(_resolveGeometry({id: g})));
+    }
+    if (writes.isEmpty) return;
+    edit(label, (tx) {
+      for (final (id, key, value) in writes) {
+        tx.set(id, key, value);
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- helpers
 
   core.ObjectId? get _selectionSlide => switch (selection) {

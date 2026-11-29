@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/app/app.dart';
 import 'package:freenote/app/app_state.dart';
 import 'package:freenote/app/scope.dart';
+import 'package:freenote/canvas/geometry_math.dart';
 import 'package:freenote/canvas/interaction/canvas_interaction.dart';
 import 'package:freenote/canvas/text_edit/text_edit_session.dart';
 import 'package:freenote/canvas/text_style.dart';
@@ -334,16 +335,21 @@ void main() {
     // All text selected: typing would replace the placeholder.
     final c = editorState(t).widget.controller;
     expect(c.selection, const TextSelection(baseOffset: 0, extentOffset: 4));
-    // Esc without typing: no box left.
+    expect(editorState(t).widget.focusNode.hasFocus, isTrue);
+    final id = (s.selection as ObjectSelection).objects.single;
+    // Delete the selected placeholder, then Esc: the box goes, in the
+    // same 'Edit Text' edit.
+    await setValue(t, '');
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     expect(editor, findsNothing);
     expect(s.presentation.slides.single.contents.length, count);
     expect(s.undo.undoLabel, kEditTextLabel);
-    // Undo Edit Text brings the inserted box back; undo Insert Text removes
-    // it: nothing else.
+    // Undo Edit Text brings the box back with its old text; undo Insert
+    // Text removes it: nothing else.
     s.undoLast();
     expect(s.presentation.slides.single.contents.length, count + 1);
+    expect(textOf(s, id).plainText, 'Text');
     expect(s.undo.undoLabel, 'Insert Text');
     s.undoLast();
     expect(s.presentation.slides.single.contents.length, count);
@@ -359,6 +365,136 @@ void main() {
     s.undoLast();
     expect(textOf(s, 'tb'), boldHello());
     await t.pump();
+  });
+
+  testWidgets('a new placeholder box is never deleted on its own', (t) async {
+    final s = fixture();
+    final app = await pumpCanvas(t, s);
+    final count = s.presentation.slides.single.contents.length;
+    FreenoteCommands(app).run(CommandId.insertText);
+    await t.pump();
+    await t.pump();
+    final id = (s.selection as ObjectSelection).objects.single;
+    // Esc without typing keeps the 'Text' box: one 'Insert Text' step.
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    expect(s.presentation.slides.single.contents.length, count + 1);
+    expect(textOf(s, id).plainText, 'Text');
+    expect(s.undo.undoLabel, 'Insert Text');
+
+    // A formatted placeholder survives Esc with its formatting.
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    expect(editor, findsOneWidget);
+    final c = editorState(t).widget.controller;
+    c.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+    await t.pump();
+    FreenoteCommands(app).run(CommandId.bold);
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    expect(core.locateObject(s.presentation, id), isNotNull);
+    final run = textOf(s, id).paragraphs.single.runs.single;
+    expect((run.text, run.properties.bold), ('Text', true));
+    expect(s.undo.undoLabel, kEditTextLabel);
+  });
+
+  testWidgets('unnormalised stored text opened and left writes nothing', (
+    t,
+  ) async {
+    final split = core.Text([
+      core.Paragraph(core.ParagraphProperties(), [
+        core.TextRun('He', core.CharacterProperties()),
+        core.TextRun('', core.CharacterProperties(bold: true)),
+        core.TextRun('llo', core.CharacterProperties()),
+      ]),
+    ]);
+    final s = sessionWith(
+      oneSlide([
+        textbox('tb', geo(x: 200, y: 200, w: 600, h: tbHeight), split),
+      ]),
+    );
+    await pumpCanvas(t, s);
+    await doubleClick(t, const Offset(500, 220));
+    expect(editor, findsOneWidget);
+    final rev = s.revision;
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    expect(s.revision, rev);
+    expect(textOf(s, 'tb'), split);
+    // A remote change still reaches the untouched editor.
+    await settleClicks(t);
+    await doubleClick(t, const Offset(500, 220));
+    s.setProps('Remote', {
+      'tb',
+    }, (_) => {core.Prop.text: plainText('Theirs').toJson()});
+    await t.pump();
+    expect(editorState(t).widget.controller.text, 'Theirs');
+  });
+
+  for (final nested in [false, true]) {
+    testWidgets('autoGrow inside a ${nested ? 'nested ' : ''}group refits '
+        'the groups in one step', (t) async {
+      final child = textbox(
+        'tb',
+        geo(x: 200, y: 200, w: 600, h: tbHeight),
+        boldHello(),
+      );
+      final other = rect('r', geo(x: 900, y: 200, w: 100, h: 100));
+      final inner = groupOf('gi', [child, other]);
+      final outer = nested
+          ? groupOf('go', [inner, rect('r2', geo(x: 100, y: 150))])
+          : inner;
+      final s = sessionWith(oneSlide([outer]));
+      final before = s.presentation;
+      await pumpCanvas(t, s);
+      s.select(ObjectSelection('s1', {'tb'}));
+      await t.pump();
+      await click(t, const Offset(1800, 1000));
+      s.select(ObjectSelection('s1', {'tb'}));
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(editor, findsOneWidget);
+      await setValue(t, 'one\ntwo\nthree\nfour');
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(s.undo.undoLabel, kEditTextLabel);
+      final tbH = objectOf(s, 'tb').geometry.size.height;
+      expect(tbH, greaterThan(tbHeight));
+      for (final g in ['gi', if (nested) 'go']) {
+        final group = core.locateObject(s.presentation, g)!.object;
+        final kids = (group.object as core.Group).children;
+        final box = boundingGeometry([for (final k in kids) k.object.geometry]);
+        expect(group.object.geometry.position, box.position, reason: g);
+        expect(group.object.geometry.size, box.size, reason: g);
+      }
+      s.undoLast();
+      expect(
+        s.presentation.slides.single.contents,
+        before.slides.single.contents,
+      );
+      await t.pump();
+    });
+  }
+
+  testWidgets('Backspace does nothing while the open editor is blurred', (
+    t,
+  ) async {
+    final s = fixture();
+    final app = await pumpApp(t, s);
+    await doubleClick(t, const Offset(500, 250));
+    expect(editor, findsOneWidget);
+    editorState(t).widget.focusNode.unfocus();
+    await t.pump();
+    expect(app.textEdit, isNotNull);
+    expect(FreenoteCommands(app).isEnabled(CommandId.delete), isFalse);
+    expect(FreenoteCommands(app).isEnabled(CommandId.cut), isFalse);
+    await t.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await t.pump();
+    expect(core.locateObject(s.presentation, 'tb'), isNotNull);
+    expect(s.presentation.slides, hasLength(1));
+    await t.pump(const Duration(seconds: 1));
   });
 
   testWidgets('insertTextbox enters edit mode and typing replaces the '
@@ -665,6 +801,7 @@ void main() {
     expect(app.textEdit, isNotNull);
     final c = editorState(t).widget.controller;
     expect(c.selection, const TextSelection.collapsed(offset: 5));
+    expect(editorState(t).widget.focusNode.hasFocus, isTrue);
   });
 
   testWidgets('locked and unknown objects never enter edit mode', (t) async {

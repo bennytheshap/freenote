@@ -820,4 +820,49 @@ void main() {
     s.edit('Del', (tx) => tx.delete('tb'));
     expect(s.selection, SlideSelection(['s1']));
   });
+
+  group('setPropsAndGeometry', () {
+    test('writes props and geometry and refits groups in one edit', () {
+      final s = sessionWith(
+        oneSlide([
+          groupOf('g', [
+            rect('a', geo(x: 0, y: 0, w: 100, h: 100)),
+            rect('b', geo(x: 200, y: 0, w: 100, h: 100)),
+          ]),
+        ]),
+      );
+      final before = s.presentation;
+      s.setPropsAndGeometry('Edit Text', 'a', {
+        core.Prop.text: plainText('x').toJson(),
+      }, geometry: geo(x: 0, y: 0, w: 100, h: 300));
+      expect(s.undo.undoLabel, 'Edit Text');
+      expect(geoOf(s, 'a').size, (width: 100.0, height: 300.0));
+      expect(geoOf(s, 'g').size, (width: 300.0, height: 300.0));
+      s.undoLast();
+      expect(s.presentation.slides, before.slides);
+    });
+
+    test('skips locked objects and rejects non-finite values', () {
+      final s = sessionWith(
+        oneSlide([rect('a', geo(), locked: true), rect('b', geo())]),
+      );
+      final rev = s.revision;
+      s.setPropsAndGeometry('X', 'a', {core.Prop.opacity: 0.5});
+      expect(s.revision, rev);
+      expect(
+        () => s.setPropsAndGeometry('X', 'b', {core.Prop.opacity: double.nan}),
+        throwsArgumentError,
+      );
+      expect(
+        () => s.setPropsAndGeometry(
+          'X',
+          'b',
+          {},
+          geometry: geo(w: double.infinity),
+        ),
+        throwsArgumentError,
+      );
+      expect(s.revision, rev);
+    });
+  });
 }

@@ -77,7 +77,7 @@ final class FreenoteCommands {
       CommandId.save ||
       CommandId.duplicate ||
       CommandId.saveAs => idle && s != null,
-      CommandId.cut => s != null && !_canvasOverSlides,
+      CommandId.cut => s != null && !_canvasOverSlides && !_editorBlurred,
       CommandId.copy ||
       CommandId.paste ||
       CommandId.selectAll ||
@@ -93,6 +93,7 @@ final class FreenoteCommands {
       CommandId.delete =>
         s != null &&
             !_canvasOverSlides &&
+            !_editorBlurred &&
             (s.selection is ObjectSelection
                 ? s.hasObjectSelection
                 : s.canDeleteSlides),
@@ -488,6 +489,10 @@ final class FreenoteCommands {
       app.canvasFocused &&
       app.session?.selection is SlideSelection &&
       !_editingText;
+
+  /// A canvas text editor is open while focus is on some other control
+  /// (not a text field): Delete and Cut must not act on the edited object.
+  bool get _editorBlurred => app.textEdit != null && !_editingText;
 
   /// A canvas text editor is open or a text field has focus.
   bool get _typing => app.textEdit != null || _editingText;

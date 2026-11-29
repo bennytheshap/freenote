@@ -95,6 +95,11 @@ class _TextEditorOverlayState extends State<TextEditorOverlay>
     // The initial selection is set by whoever opens the editor (see
     // [applyEditorStart]); a word under a point needs layout first.
     widget.edit.controller.addListener(_changed);
+    // Autofocus does nothing when the canvas already holds focus in this
+    // scope (Return, Insert Text Box): take it explicitly.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !widget.edit.closed) widget.edit.focusNode.requestFocus();
+    });
     if (widget.start case StartAtPoint(:final global)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

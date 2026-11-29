@@ -76,10 +76,8 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   TextEditSession? _edit;
   EditorStart _editStart = const StartAtEnd();
 
-  /// Set just before asking the controller to edit: how the editor opens
-  /// and whether it is a just-inserted text box.
+  /// Set just before asking the controller to edit: how the editor opens.
   EditorStart? _nextStart;
-  bool _nextFresh = false;
 
   CanvasController _newController() =>
       CanvasController(session: widget.session, scale: () => widget.scale)
@@ -176,18 +174,15 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
     _beginEdit(
       r.object,
       r.selectAll ? const StartSelectAll() : const StartAtEnd(),
-      fresh: r.selectAll,
     );
   }
 
-  bool _beginEdit(core.ObjectId id, EditorStart start, {bool fresh = false}) {
+  bool _beginEdit(core.ObjectId id, EditorStart start) {
     _nextStart = start;
-    _nextFresh = fresh;
     try {
       return _controller.beginTextEdit(id);
     } finally {
       _nextStart = null;
-      _nextFresh = false;
     }
   }
 
@@ -207,7 +202,6 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
       session: widget.session,
       object: want,
       slide: widget.slide.id,
-      fresh: _nextFresh,
     );
     // Without an explicit start it was a double click: the word under it.
     final down = _lastDown;

@@ -9,6 +9,7 @@ import '../../document/object_commands.dart';
 import '../../document/selection.dart';
 import '../geometry_math.dart';
 import '../text_style.dart';
+import 'rich_buffer.dart';
 import 'rich_text_controller.dart';
 import 'text_edit_handle.dart';
 
@@ -21,11 +22,11 @@ const kCanvasTextEditorKey = 'canvas_text';
 /// One in-place text editing session on a text box or shape: its
 /// [controller] and [focusNode], and the rules for writing the result back.
 ///
-/// [commit] writes the text as ONE `setProps('Edit Text')` (with the new
-/// height of an auto-growing text box), and nothing when the text is
-/// unchanged. With `ending: true` a text box left empty — or a freshly
-/// inserted one whose placeholder was never touched — is deleted in that
-/// same edit instead.
+/// [commit] writes the text as ONE `Edit Text` edit (with the new height of
+/// an auto-growing text box and its enclosing groups refitted), and nothing
+/// when the text is unchanged. With `ending: true` a text box whose text is
+/// empty is deleted in that same edit instead. A box is never deleted for
+/// any other reason (a just-inserted 'Text' placeholder stays).
 ///
 /// While the user has uncommitted changes they win over changes arriving
 /// in the store ([syncFromStore] keeps them; the next commit overwrites);
@@ -35,35 +36,23 @@ final class TextEditSession implements TextEditHandle {
     required this.session,
     required this.object,
     required this.slide,
-    this.fresh = false,
   }) {
     final o = _locate()!;
     isTextbox = o is core.Textbox;
     _baseline = _display(o);
     controller = RichTextController(_baseline);
-    _lastPlain = controller.text;
-    controller.addListener(_onChanged);
   }
 
   final DocumentSession session;
   final core.ObjectId object;
   final core.ObjectId slide;
 
-  /// Opened by inserting a text box: its untouched placeholder counts as
-  /// empty when editing ends.
-  final bool fresh;
-
   late final bool isTextbox;
   late final RichTextController controller;
   final FocusNode focusNode = FocusNode(debugLabel: 'canvas text editor');
 
   late core.Text _baseline;
-  late String _lastPlain;
-  bool _edited = false;
   bool _closed = false;
-
-  /// Text changed at least once since the editor opened.
-  bool get edited => _edited;
 
   /// The session has ended (committed or discarded); nothing more is
   /// written.
@@ -71,13 +60,6 @@ final class TextEditSession implements TextEditHandle {
 
   /// The editor holds changes not yet written to the store.
   bool get dirty => controller.toText() != _baseline;
-
-  void _onChanged() {
-    if (controller.text != _lastPlain) {
-      _lastPlain = controller.text;
-      _edited = true;
-    }
-  }
 
   /// The edited object, or null once it is gone (or no longer text-capable).
   core.CanvasObject? _locate() {
@@ -91,8 +73,13 @@ final class TextEditSession implements TextEditHandle {
   bool get alive => _locate() != null;
 
   /// What the editor shows for [o]: its text, or for a shape without text
-  /// an empty centred paragraph.
-  static core.Text _display(core.CanvasObject o) => switch (o) {
+  /// an empty centred paragraph; normalised as the editor's own output is
+  /// (equal adjacent runs merged, empty runs dropped), so text that only
+  /// differs in run boundaries does not count as a change.
+  static core.Text _display(core.CanvasObject o) =>
+      RichBuffer.fromText(_raw(o)).toText();
+
+  static core.Text _raw(core.CanvasObject o) => switch (o) {
     core.Textbox(:final text) => text,
     core.ShapeObject(:final text?) => text,
     _ => core.Text([
@@ -138,7 +125,6 @@ final class TextEditSession implements TextEditHandle {
     if (dirty || controller.value.composing.isValid) return;
     _baseline = stored;
     controller.load(stored);
-    _lastPlain = controller.text;
   }
 
   /// Writes the editor's text to the object (see the class comment). Safe
@@ -150,11 +136,9 @@ final class TextEditSession implements TextEditHandle {
     final o = _locate();
     if (o == null) return;
     final text = controller.toText();
-    if (ending && o is core.Textbox && !o.locked) {
-      if (text.plainText.isEmpty || (fresh && !_edited)) {
-        _delete();
-        return;
-      }
+    if (ending && o is core.Textbox && text.plainText.isEmpty) {
+      _delete();
+      return;
     }
     final props = <String, Object?>{};
     final stored = switch (o) {
@@ -165,7 +149,9 @@ final class TextEditSession implements TextEditHandle {
     final empty = text.plainText.isEmpty;
     final changed = o is core.ShapeObject && empty
         ? stored != null && stored.plainText.isNotEmpty
-        : text != stored;
+        : text !=
+              (stored == null ? null : RichBuffer.fromText(stored).toText());
+    core.Geometry? grown;
     if (changed) {
       props[core.Prop.text] = o is core.ShapeObject && empty
           ? null
@@ -174,17 +160,19 @@ final class TextEditSession implements TextEditHandle {
         final g = o.geometry;
         final h = _grownHeight(g.size.width);
         if (h.isFinite && (h - g.size.height).abs() > 1e-9) {
-          props[core.Prop.size] = core.size2WithUnknownToJson((
-            width: g.size.width,
-            height: h,
-          ), g.sizeUnknown);
+          grown = liveGeometry;
         }
       }
     }
     _baseline = text;
     if (props.isEmpty) return;
     try {
-      session.setProps(kEditTextLabel, {object}, (_) => props);
+      session.setPropsAndGeometry(
+        kEditTextLabel,
+        object,
+        props,
+        geometry: grown,
+      );
     } on ArgumentError {
       // Nothing was written.
     }
@@ -219,14 +207,12 @@ final class TextEditSession implements TextEditHandle {
   /// is skipped if [stillCurrent] says the document session was replaced,
   /// and when the object is gone. The caller must not dispose this.
   void commitLater(bool Function() stillCurrent) {
-    if (_closed) {
-      dispose();
-      return;
-    }
     scheduleMicrotask(() {
       if (stillCurrent()) commit(ending: true);
       _closed = true;
-      dispose();
+      // The editor widget may hold the controller until the next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => dispose());
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
   }
 
@@ -268,7 +254,6 @@ final class TextEditSession implements TextEditHandle {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    controller.removeListener(_onChanged);
     controller.dispose();
     focusNode.dispose();
   }
