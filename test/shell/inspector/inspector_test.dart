@@ -11,6 +11,7 @@ import 'package:freenote/shell/canvas/slide_view.dart';
 import 'package:freenote/shell/inspector/document_inspector.dart';
 import 'package:freenote/shell/inspector/inspector.dart';
 import 'package:freenote/shell/inspector/style_panel.dart';
+import 'package:freenote/shell/inspector/text_panel.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
 
@@ -300,14 +301,13 @@ void main() {
     // First tab selected: Style panel shown.
     expect(find.byType(StylePanel), findsOneWidget);
     expect(find.text('Arrange'), findsOneWidget);
-    // Text tab still shows placeholder until Task 17.
     await t.tap(find.text('Text'));
     await t.pump();
-    expect(find.text('Text'), findsNWidgets(2));
+    expect(find.byType(TextPanel), findsOneWidget);
 
     s.select(ObjectSelection(slide.id, {idOf('shape')}));
     await t.pump();
-    expect(find.text('Text'), findsNWidgets(2));
+    expect(find.byType(TextPanel), findsOneWidget);
 
     s.select(ObjectSelection(slide.id, {idOf('image')}));
     await t.pump();

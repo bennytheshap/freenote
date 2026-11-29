@@ -222,6 +222,9 @@ final class TextEditSession implements TextEditHandle {
   // ---------------------------------------------------------- TextEditHandle
 
   @override
+  Listenable get changes => controller;
+
+  @override
   core.CharacterProperties get selectionStyle => controller.selectionStyle;
 
   @override

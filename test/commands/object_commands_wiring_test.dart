@@ -56,6 +56,8 @@ final class FakeTextEdit implements TextEditHandle {
   core.CharacterProperties style = core.CharacterProperties(bold: true);
 
   @override
+  Listenable? get changes => null;
+  @override
   core.CharacterProperties get selectionStyle => style;
   @override
   core.ParagraphProperties get paragraphStyle => core.ParagraphProperties();

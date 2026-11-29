@@ -313,6 +313,7 @@ final class FreenoteCommands {
     if (sel is! ObjectSelection) return;
     final texts = <core.ObjectId, core.Text>{};
     void collect(core.SlideObject o) {
+      if (o.object.locked) return;
       switch (o.object) {
         case core.Textbox(:final text):
           texts[o.id] = text;
@@ -326,7 +327,8 @@ final class FreenoteCommands {
 
     for (final id in sel.objects) {
       final l = core.locateObject(s.presentation, id);
-      if (l != null) collect(l.object);
+      if (l == null || l.ancestors.any((a) => a.object.locked)) continue;
+      collect(l.object);
     }
     final runs = [
       for (final t in texts.values)
