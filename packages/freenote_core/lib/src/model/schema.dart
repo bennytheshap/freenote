@@ -98,6 +98,9 @@ abstract final class Prop {
 
   /// Bool, textbox only. Written only when false.
   static const autoGrow = 'auto_grow';
+
+  /// Bool, textbox only. Written only when true.
+  static const shrinkToFit = 'shrink_to_fit';
   static const fill = 'fill';
   static const stroke = 'stroke';
   static const shadow = 'shadow';

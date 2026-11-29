@@ -177,10 +177,13 @@ holding the model value's JSON shape (without `type_identifier`s).
   "vertical": bool}`; its own register, written only when at least one is
   true).
 - **textbox**: `text`, `fill`, `stroke`, `auto_grow` (bool; written only
-  when `false`).
-- **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`.
+  when `false`), `preset_identifier` (string; omitted when absent),
+  `shrink_to_fit` (bool; written only when `true`).
+- **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`,
+  `description` (accessibility text; omitted when absent).
 - **image**: `resource`, `mask`, `stroke`, `shadow`, `description`, `crop`
-  (written only when not the whole image).
+  (written only when not the whole image), `preset_identifier` (string;
+  omitted when absent).
 - **unknown variant**: `unknown_raw`, the variant's value from `main.json`,
   kept verbatim.
 
@@ -201,6 +204,8 @@ as unknown data:
   other value is ignored (1.0 applies) and kept raw.
 - textbox `auto_grow`: boolean, default `true` (omitted); written only as
   `false`.
+- textbox `shrink_to_fit`: boolean, default `false` (omitted); written only as
+  `true`. A non-boolean value is ignored (not shrunk) and kept raw.
 
 - geometry `flip_horizontal` / `flip_vertical`: booleans, default `false`
   (omitted); written only as `true`. The object is mirrored about its

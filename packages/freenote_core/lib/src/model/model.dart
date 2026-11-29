@@ -458,6 +458,8 @@ sealed class CanvasObject {
         final fill = r.read('fill', Fill.fromJson);
         final stroke = r.read('stroke', Stroke.fromJson);
         final autoGrow = r.read('auto_grow', parseBool) ?? true;
+        final presetIdentifier = r.read('preset_identifier', parseString);
+        final shrinkToFit = r.read('shrink_to_fit', parseBool) ?? false;
         return Textbox(
           geometry: geometry,
           opacity: opacity,
@@ -466,6 +468,8 @@ sealed class CanvasObject {
           fill: fill,
           stroke: stroke,
           autoGrow: autoGrow,
+          presetIdentifier: presetIdentifier,
+          shrinkToFit: shrinkToFit,
           unknown: r.unknown,
         );
       case 'shape':
@@ -477,6 +481,7 @@ sealed class CanvasObject {
         final shadow = r.read('shadow', Shadow.fromJson);
         final text = r.read('text', Text.fromJson);
         final presetIdentifier = r.read('preset_identifier', parseString);
+        final description = r.read('description', parseString);
         return ShapeObject(
           geometry: geometry,
           opacity: opacity,
@@ -487,6 +492,7 @@ sealed class CanvasObject {
           shadow: shadow,
           text: text,
           presetIdentifier: presetIdentifier,
+          description: description,
           unknown: r.unknown,
         );
       case 'image':
@@ -499,6 +505,7 @@ sealed class CanvasObject {
         final shadow = r.read('shadow', Shadow.fromJson);
         final description = r.read('description', parseString);
         final crop = r.read('crop', CropRect.fromJson) ?? CropRect.full;
+        final presetIdentifier = r.read('preset_identifier', parseString);
         return ImageObject(
           geometry: geometry,
           opacity: opacity,
@@ -509,6 +516,7 @@ sealed class CanvasObject {
           shadow: shadow,
           description: description,
           crop: crop,
+          presetIdentifier: presetIdentifier,
           unknown: r.unknown,
         );
       case 'group':
@@ -570,6 +578,8 @@ final class Textbox extends CanvasObject {
     this.fill,
     this.stroke,
     this.autoGrow = true,
+    this.presetIdentifier,
+    this.shrinkToFit = false,
     super.unknown,
   });
 
@@ -581,6 +591,14 @@ final class Textbox extends CanvasObject {
   /// written only when false.
   final bool autoGrow;
 
+  /// The layout/preset entry this text box came from, if any. JSON
+  /// `preset_identifier`, omitted when null.
+  final String? presetIdentifier;
+
+  /// Whether text is scaled down to fit the box. JSON `shrink_to_fit` is
+  /// written only when true.
+  final bool shrinkToFit;
+
   @override
   String get variant => 'textbox';
 
@@ -590,6 +608,8 @@ final class Textbox extends CanvasObject {
     'fill': ?fill?.toJson(),
     'stroke': ?stroke?.toJson(),
     if (!autoGrow) 'auto_grow': false,
+    'preset_identifier': ?presetIdentifier,
+    if (shrinkToFit) 'shrink_to_fit': true,
   };
 
   @override
@@ -599,10 +619,20 @@ final class Textbox extends CanvasObject {
       other.text == text &&
       other.fill == fill &&
       other.stroke == stroke &&
-      other.autoGrow == autoGrow;
+      other.autoGrow == autoGrow &&
+      other.presetIdentifier == presetIdentifier &&
+      other.shrinkToFit == shrinkToFit;
 
   @override
-  int get hashCode => Object.hash(_commonHash, text, fill, stroke, autoGrow);
+  int get hashCode => Object.hash(
+    _commonHash,
+    text,
+    fill,
+    stroke,
+    autoGrow,
+    presetIdentifier,
+    shrinkToFit,
+  );
 }
 
 final class ShapeObject extends CanvasObject {
@@ -616,6 +646,7 @@ final class ShapeObject extends CanvasObject {
     this.shadow,
     this.text,
     this.presetIdentifier,
+    this.description,
     super.unknown,
   });
 
@@ -628,6 +659,9 @@ final class ShapeObject extends CanvasObject {
   /// The shape-library entry this shape came from, if any.
   final String? presetIdentifier;
 
+  /// Accessibility description.
+  final String? description;
+
   @override
   String get variant => 'shape';
 
@@ -639,6 +673,7 @@ final class ShapeObject extends CanvasObject {
     'shadow': ?shadow?.toJson(),
     'text': ?text?.toJson(),
     'preset_identifier': ?presetIdentifier,
+    'description': ?description,
   };
 
   @override
@@ -650,7 +685,8 @@ final class ShapeObject extends CanvasObject {
       other.stroke == stroke &&
       other.shadow == shadow &&
       other.text == text &&
-      other.presetIdentifier == presetIdentifier;
+      other.presetIdentifier == presetIdentifier &&
+      other.description == description;
 
   @override
   int get hashCode => Object.hash(
@@ -661,6 +697,7 @@ final class ShapeObject extends CanvasObject {
     shadow,
     text,
     presetIdentifier,
+    description,
   );
 }
 
@@ -675,6 +712,7 @@ final class ImageObject extends CanvasObject {
     this.shadow,
     this.description,
     this.crop = CropRect.full,
+    this.presetIdentifier,
     super.unknown,
   });
 
@@ -689,6 +727,10 @@ final class ImageObject extends CanvasObject {
   /// The visible part of the source image; JSON `crop`, omitted when full.
   final CropRect crop;
 
+  /// The layout placeholder this image came from, if any. JSON
+  /// `preset_identifier`, omitted when null.
+  final String? presetIdentifier;
+
   @override
   String get variant => 'image';
 
@@ -700,6 +742,7 @@ final class ImageObject extends CanvasObject {
     'shadow': ?shadow?.toJson(),
     'description': ?description,
     if (crop != CropRect.full) 'crop': crop.toJson(),
+    'preset_identifier': ?presetIdentifier,
   };
 
   @override
@@ -711,7 +754,8 @@ final class ImageObject extends CanvasObject {
       other.stroke == stroke &&
       other.shadow == shadow &&
       other.description == description &&
-      other.crop == crop;
+      other.crop == crop &&
+      other.presetIdentifier == presetIdentifier;
 
   @override
   int get hashCode => Object.hash(
@@ -722,6 +766,7 @@ final class ImageObject extends CanvasObject {
     shadow,
     description,
     crop,
+    presetIdentifier,
   );
 }
 

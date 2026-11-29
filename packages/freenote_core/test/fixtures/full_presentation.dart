@@ -177,6 +177,8 @@ Presentation fullPresentation() {
             text: richText,
             fill: colorFill,
             stroke: solidStroke,
+            presetIdentifier: 'title_1',
+            shrinkToFit: true,
             unknown: const {
               'future_glow': {'radius': 3},
             },
@@ -215,6 +217,7 @@ Presentation fullPresentation() {
             shadow: shadow,
             text: richText,
             presetIdentifier: 'basic-shape-3',
+            description: 'A rounded box',
           ),
         ),
         SlideObject(
@@ -229,6 +232,7 @@ Presentation fullPresentation() {
             shadow: Shadow.none(),
             description: 'A red square',
             crop: const CropRect(left: 0.1, top: 0.2, width: 0.5, height: 0.6),
+            presetIdentifier: 'media_1',
           ),
         ),
         SlideObject(

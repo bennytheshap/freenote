@@ -148,6 +148,8 @@ SlideObject _object(DocStore store, NodeView node) {
       final fill = r.read(Prop.fill, Fill.fromJson);
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
       final autoGrow = r.read(Prop.autoGrow, parseBool) ?? true;
+      final presetIdentifier = r.read(Prop.presetIdentifier, parseString);
+      final shrinkToFit = r.read(Prop.shrinkToFit, parseBool) ?? false;
       object = Textbox(
         geometry: geometry,
         opacity: opacity,
@@ -156,6 +158,8 @@ SlideObject _object(DocStore store, NodeView node) {
         fill: fill,
         stroke: stroke,
         autoGrow: autoGrow,
+        presetIdentifier: presetIdentifier,
+        shrinkToFit: shrinkToFit,
         unknown: _unknown(r),
       );
     case NodeType.shape:
@@ -167,6 +171,7 @@ SlideObject _object(DocStore store, NodeView node) {
       final shadow = r.read(Prop.shadow, Shadow.fromJson);
       final text = r.read(Prop.text, Text.fromJson);
       final presetIdentifier = r.read(Prop.presetIdentifier, parseString);
+      final description = r.read(Prop.description, parseString);
       object = ShapeObject(
         geometry: geometry,
         opacity: opacity,
@@ -177,6 +182,7 @@ SlideObject _object(DocStore store, NodeView node) {
         shadow: shadow,
         text: text,
         presetIdentifier: presetIdentifier,
+        description: description,
         unknown: _unknown(r),
       );
     case NodeType.image:
@@ -189,6 +195,7 @@ SlideObject _object(DocStore store, NodeView node) {
       final shadow = r.read(Prop.shadow, Shadow.fromJson);
       final description = r.read(Prop.description, parseString);
       final crop = r.read(Prop.crop, CropRect.fromJson) ?? CropRect.full;
+      final presetIdentifier = r.read(Prop.presetIdentifier, parseString);
       object = ImageObject(
         geometry: geometry,
         opacity: opacity,
@@ -199,6 +206,7 @@ SlideObject _object(DocStore store, NodeView node) {
         shadow: shadow,
         description: description,
         crop: crop,
+        presetIdentifier: presetIdentifier,
         unknown: _unknown(r),
       );
     case NodeType.group:

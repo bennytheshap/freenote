@@ -196,6 +196,107 @@ void main() {
     expect(jsonEncode(snapshot), contains('"list_style":"bullet"'));
     expect(jsonEncode(snapshot), contains('"line_spacing":1.5'));
     expect(jsonEncode(snapshot), contains('"auto_grow":false'));
+    expect(jsonEncode(snapshot), contains('"shrink_to_fit":true'));
+    expect(jsonEncode(snapshot), contains('"preset_identifier":"media_1"'));
+    expect(jsonEncode(snapshot), contains('"description":"A rounded box"'));
     expect(presentationFromSnapshot(snapshot), full);
   });
+
+  test(
+    'Textbox presetIdentifier and shrinkToFit omit defaults and round-trip',
+    () {
+      final def = Textbox(geometry: _g, text: Text(const []));
+      final defJson = def.toJson()['textbox']! as Map<String, Object?>;
+      expect(defJson.containsKey('preset_identifier'), isFalse);
+      expect(defJson.containsKey('shrink_to_fit'), isFalse);
+
+      final custom = Textbox(
+        geometry: _g,
+        text: Text(const []),
+        presetIdentifier: 'text_2',
+        shrinkToFit: true,
+      );
+      final cj = custom.toJson()['textbox']! as Map<String, Object?>;
+      expect(cj['preset_identifier'], 'text_2');
+      expect(cj['shrink_to_fit'], true);
+      expect(CanvasObject.fromJson(custom.toJson()), custom);
+      expect(custom == def, isFalse);
+
+      final p = Presentation(
+        slides: [
+          Slide(
+            id: 's1',
+            contents: [SlideObject(id: 'o1', object: custom)],
+          ),
+        ],
+      );
+      final editor = DocumentEditor(DocStore(), LamportClock('A'));
+      editor.transact('Import', (tx) => seedPresentation(tx, p));
+      expect(projectPresentation(editor.store), equals(p));
+    },
+  );
+
+  test(
+    'ShapeObject description and ImageObject presetIdentifier round-trip',
+    () {
+      final shape = ShapeObject(
+        geometry: _g,
+        path: ShapePath('rectangle', const {}),
+      );
+      expect(
+        (shape.toJson()['shape']! as Map).containsKey('description'),
+        isFalse,
+      );
+      final shapeD = ShapeObject(
+        geometry: _g,
+        path: ShapePath('rectangle', const {}),
+        description: 'A blue box',
+      );
+      expect((shapeD.toJson()['shape']! as Map)['description'], 'A blue box');
+      expect(CanvasObject.fromJson(shapeD.toJson()), shapeD);
+      expect(shapeD == shape, isFalse);
+
+      final img = ImageObject(
+        geometry: _g,
+        resource: Resource.indirect('a.png'),
+      );
+      expect(
+        (img.toJson()['image']! as Map).containsKey('preset_identifier'),
+        isFalse,
+      );
+      final imgP = ImageObject(
+        geometry: _g,
+        resource: Resource.indirect('a.png'),
+        presetIdentifier: 'media_1',
+      );
+      expect((imgP.toJson()['image']! as Map)['preset_identifier'], 'media_1');
+      expect(CanvasObject.fromJson(imgP.toJson()), imgP);
+      expect(imgP == img, isFalse);
+
+      final p = Presentation(
+        slides: [
+          Slide(
+            id: 's1',
+            contents: [
+              SlideObject(id: 'a', object: shapeD),
+              SlideObject(id: 'b', object: imgP),
+            ],
+          ),
+        ],
+      );
+      final editor = DocumentEditor(DocStore(), LamportClock('A'));
+      editor.transact('Import', (tx) => seedPresentation(tx, p));
+      expect(projectPresentation(editor.store), equals(p));
+    },
+  );
+
+  test(
+    'malformed shrink_to_fit is kept raw in unknown and defaults to false',
+    () {
+      final bad = CanvasObject.fromJson(_textboxJson({'shrink_to_fit': 'yes'}));
+      expect((bad as Textbox).shrinkToFit, isFalse);
+      expect(bad.unknown, {'shrink_to_fit': 'yes'});
+      expect((bad.toJson()['textbox']! as Map)['shrink_to_fit'], 'yes');
+    },
+  );
 }

@@ -131,6 +131,8 @@ ObjectId seedObject(
         Prop.fill: ?c.fill?.toJson(),
         Prop.stroke: ?c.stroke?.toJson(),
         if (!c.autoGrow) Prop.autoGrow: false,
+        Prop.presetIdentifier: ?c.presetIdentifier,
+        if (c.shrinkToFit) Prop.shrinkToFit: true,
       },
     ),
     ShapeObject() => (
@@ -142,6 +144,7 @@ ObjectId seedObject(
         Prop.shadow: ?c.shadow?.toJson(),
         Prop.text: ?c.text?.toJson(),
         Prop.presetIdentifier: ?c.presetIdentifier,
+        Prop.description: ?c.description,
       },
     ),
     ImageObject() => (
@@ -153,6 +156,7 @@ ObjectId seedObject(
         Prop.shadow: ?c.shadow?.toJson(),
         Prop.description: ?c.description,
         if (c.crop != CropRect.full) Prop.crop: c.crop.toJson(),
+        Prop.presetIdentifier: ?c.presetIdentifier,
       },
     ),
     Group() => (NodeType.group, const <String, Object?>{}),

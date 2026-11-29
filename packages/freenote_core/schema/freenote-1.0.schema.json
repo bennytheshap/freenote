@@ -189,7 +189,9 @@
         "text": { "$ref": "#/$defs/text" },
         "fill": { "$ref": "#/$defs/fill" },
         "stroke": { "$ref": "#/$defs/stroke" },
-        "auto_grow": { "type": "boolean" }
+        "auto_grow": { "type": "boolean" },
+        "preset_identifier": { "type": "string" },
+        "shrink_to_fit": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -204,7 +206,8 @@
         "stroke": { "$ref": "#/$defs/stroke" },
         "shadow": { "$ref": "#/$defs/shadow" },
         "text": { "$ref": "#/$defs/text" },
-        "preset_identifier": { "type": "string" }
+        "preset_identifier": { "type": "string" },
+        "description": { "type": "string" }
       },
       "additionalProperties": true
     },
@@ -219,7 +222,8 @@
         "stroke": { "$ref": "#/$defs/stroke" },
         "shadow": { "$ref": "#/$defs/shadow" },
         "description": { "type": "string" },
-        "crop": { "$ref": "#/$defs/crop" }
+        "crop": { "$ref": "#/$defs/crop" },
+        "preset_identifier": { "type": "string" }
       },
       "additionalProperties": true
     },
