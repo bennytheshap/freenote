@@ -285,7 +285,7 @@ void main() {
       s.setGeometry({'u': geo(x: 99)});
       sel(s, ['u']);
       s.nudge(const Offset(5, 5));
-      s.alignSelected(Align.right);
+      s.alignSelected(ObjectAlign.right);
       s.setProps('Opacity', {'u'}, (_) => {core.Prop.opacity: 0.5});
       expect(s.duplicateObjects(), isEmpty);
       s.setLocked(true);
@@ -383,6 +383,60 @@ void main() {
     });
   });
 
+  group('duplicate inside groups', () {
+    void expectFitted(DocumentSession s, core.ObjectId g) {
+      final kids = (obj(s, g)!.object as core.Group).children;
+      expect(
+        geoOf(s, g),
+        boundingGeometry([for (final c in kids) c.object.geometry]),
+      );
+    }
+
+    test('duplicating a child inside a group refits the group', () {
+      final s = sessionWith(samplePresentation());
+      final before = s.presentation;
+      sel(s, ['g2']);
+      final copy = s.duplicateObjects().single;
+      expect(order(s, 'gr'), ['g1', 'g2', copy]);
+      expect(geoOf(s, copy), geo(x: 720, y: 520));
+      expect(geoOf(s, 'gr'), geo(x: 500, y: 500, w: 320, h: 120));
+      expectFitted(s, 'gr');
+      expectOneStep(s, before, 'Duplicate');
+    });
+
+    test('duplicating a nested child refits every enclosing group', () {
+      final s = nested();
+      sel(s, ['i2']);
+      s.duplicateObjects();
+      expect(geoOf(s, 'ig'), geo(x: 100, y: 100, w: 320, h: 120));
+      expect(geoOf(s, 'og'), geo(x: 100, y: 100, w: 320, h: 300));
+      expectFitted(s, 'ig');
+      expectFitted(s, 'og');
+    });
+
+    test('a child of a locked group is not duplicated; the locked group '
+        'itself is', () {
+      final s = sessionWith(
+        oneSlide([
+          groupOf('gr', [
+            rect('g1', geo()),
+            rect('g2', geo(x: 200)),
+          ], locked: true),
+        ]),
+      );
+      final rev = s.revision;
+      sel(s, ['g1']);
+      expect(s.duplicateObjects(), isEmpty);
+      expect(s.revision, rev);
+      expect(order(s, 'gr'), ['g1', 'g2']);
+      sel(s, ['gr']);
+      final copy = s.duplicateObjects().single;
+      expect(order(s), ['gr', copy]);
+      expect(obj(s, copy)!.object.locked, isTrue);
+      expect(geoOf(s, copy), geo(x: 20, y: 20, w: 300));
+    });
+  });
+
   group('z-order', () {
     test('reorder: bring to front keeps relative order of a multi '
         'selection; forward moves one step', () {
@@ -455,34 +509,34 @@ void main() {
       final s = three();
       final before = s.presentation;
       sel(s, ['a', 'b', 'r']);
-      s.alignSelected(Align.left);
+      s.alignSelected(ObjectAlign.left);
       expect(geoOf(s, 'a'), geo());
       expect(geoOf(s, 'b'), geo(y: 200, h: 50));
       expect(rotatedBounds(geoOf(s, 'r')).left, closeTo(0, 1e-9));
       expect(geoOf(s, 'r').position.x, closeTo(-50, 1e-9));
       expect(geoOf(s, 'r').rotation, 90);
       expectOneStep(s, before, 'Align Objects');
-      s.alignSelected(Align.top);
+      s.alignSelected(ObjectAlign.top);
       expect(geoOf(s, 'b').position.y, 0);
       expect(geoOf(s, 'r').position.y, closeTo(50, 1e-9));
       s.undoLast();
-      s.alignSelected(Align.right);
+      s.alignSelected(ObjectAlign.right);
       expect(geoOf(s, 'a').position.x, closeTo(550, 1e-9));
       expect(geoOf(s, 'b').position.x, closeTo(550, 1e-9));
       expect(geoOf(s, 'r').position.x, closeTo(500, 1e-9));
       s.undoLast();
       sel(s, ['a']);
-      s.alignSelected(Align.right);
+      s.alignSelected(ObjectAlign.right);
       expect(geoOf(s, 'a'), geo(x: 1820));
-      s.alignSelected(Align.centerV);
+      s.alignSelected(ObjectAlign.centerV);
       expect(geoOf(s, 'a'), geo(x: 1820, y: 490));
-      s.alignSelected(Align.centerH);
+      s.alignSelected(ObjectAlign.centerH);
       expect(geoOf(s, 'a'), geo(x: 910, y: 490));
-      s.alignSelected(Align.bottom);
+      s.alignSelected(ObjectAlign.bottom);
       expect(geoOf(s, 'a'), geo(x: 910, y: 980));
       // Already aligned: no edit.
       final rev = s.revision;
-      s.alignSelected(Align.bottom);
+      s.alignSelected(ObjectAlign.bottom);
       expect(s.revision, rev);
     });
 
@@ -595,6 +649,38 @@ void main() {
       expect(order(s), ['tb', 'im', 'sh', 'gr', 'rot', 'hid']);
       expect(order(s, 'gr'), ['g1', 'g2']);
       expect(obj(s, 'gr'), samplePresentation().slides.single.contents[3]);
+    });
+
+    test('ungrouping a nested group refits the outer group', () {
+      // ig's stored box is larger than its children's bounding box.
+      final s = sessionWith(
+        oneSlide([
+          slideObject(
+            'og',
+            core.Group(
+              geometry: geo(w: 1000, h: 1000),
+              children: [
+                slideObject(
+                  'ig',
+                  core.Group(
+                    geometry: geo(w: 1000, h: 1000),
+                    children: [
+                      rect('i1', geo(x: 100, y: 100)),
+                      rect('i2', geo(x: 300, y: 100)),
+                    ],
+                  ),
+                ),
+                rect('o1', geo(x: 100, y: 300, w: 300, h: 100)),
+              ],
+            ),
+          ),
+        ]),
+      );
+      sel(s, ['ig']);
+      s.ungroupSelected();
+      expect(order(s, 'og'), ['i1', 'i2', 'o1']);
+      expect(geoOf(s, 'og'), geo(x: 100, y: 100, w: 300, h: 300));
+      expect(s.undo.undoLabel, 'Ungroup');
     });
 
     test('locked group is not ungrouped', () {

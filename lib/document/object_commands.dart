@@ -13,7 +13,7 @@ import 'image_import.dart' show ImageInfo;
 import 'selection.dart';
 
 /// Edges and centres [ObjectCommands.alignSelected] lines objects up on.
-enum Align { left, centerH, right, top, centerV, bottom }
+enum ObjectAlign { left, centerH, right, top, centerV, bottom }
 
 /// The fill of a newly inserted shape.
 final kNewShapeColor = core.Color(0.18, 0.49, 0.96, 1);
@@ -172,7 +172,7 @@ extension ObjectCommands on DocumentSession {
   /// Lines up the rotated bounds of the selected movable objects with an
   /// edge or centre of their union, or of the slide when only one object is
   /// movable. Objects only translate.
-  void alignSelected(Align a) {
+  void alignSelected(ObjectAlign a) {
     final ls = _movableTopLevel;
     if (ls.isEmpty) return;
     final size = presentation.slideSize;
@@ -184,12 +184,12 @@ extension ObjectCommands on DocumentSession {
       final g = l.object.object.geometry;
       final r = rotatedBounds(g);
       final (dx, dy) = switch (a) {
-        Align.left => (ref.left - r.left, 0.0),
-        Align.centerH => (ref.center.dx - r.center.dx, 0.0),
-        Align.right => (ref.right - r.right, 0.0),
-        Align.top => (0.0, ref.top - r.top),
-        Align.centerV => (0.0, ref.center.dy - r.center.dy),
-        Align.bottom => (0.0, ref.bottom - r.bottom),
+        ObjectAlign.left => (ref.left - r.left, 0.0),
+        ObjectAlign.centerH => (ref.center.dx - r.center.dx, 0.0),
+        ObjectAlign.right => (ref.right - r.right, 0.0),
+        ObjectAlign.top => (0.0, ref.top - r.top),
+        ObjectAlign.centerV => (0.0, ref.center.dy - r.center.dy),
+        ObjectAlign.bottom => (0.0, ref.bottom - r.bottom),
       };
       if (dx.abs() < _epsilon && dy.abs() < _epsilon) continue;
       moved[l.object.id] = _shift(g, dx, dy);
@@ -269,18 +269,40 @@ extension ObjectCommands on DocumentSession {
   }
 
   /// Copies the selected objects (a selected group's selected descendants
-  /// are copied with it, not again; unknown objects are skipped; locked
-  /// ones are copied, still locked), each placed right above its original
-  /// and moved by [offset] (ignored when non-finite), and selects the
-  /// copies. Returns their ids in z-order.
+  /// are copied with it, not again; unknown objects and objects inside a
+  /// locked group are skipped; a locked object or group is copied, still
+  /// locked), each placed right above its original and moved by [offset]
+  /// (ignored when non-finite), refits the enclosing groups, and selects
+  /// the copies. Returns their ids in z-order.
   List<core.ObjectId> duplicateObjects({Offset offset = const Offset(20, 20)}) {
     final slide = _selectionSlide;
     if (slide == null) return const [];
     final d = offset.dx.isFinite && offset.dy.isFinite ? offset : Offset.zero;
-    final chosen = _topLevel(_selected).where(_known).toList();
+    // A copy goes into its original's parent list, so nothing inside a
+    // locked group is copied (a locked object or group itself may be).
+    final chosen = [
+      for (final l in _topLevel(_selected))
+        if (_known(l) && !l.ancestors.any((a) => a.object.locked)) l,
+    ];
     if (chosen.isEmpty) return const [];
     // Highest index first, so the indexes of lower originals stay valid.
     final plan = [...chosen]..sort((a, b) => b.index.compareTo(a.index));
+    final shifted = {
+      for (final l in chosen) l.object.id: _translated(l.object, d.dx, d.dy),
+    };
+    // Enclosing groups grow to include the copies.
+    final added = <core.ObjectId, List<core.Geometry>>{};
+    for (final l in chosen) {
+      if (l.ancestors.isEmpty) continue;
+      added
+          .putIfAbsent(l.ancestors.last.id, () => [])
+          .add(shifted[l.object.id]!.object.geometry);
+    }
+    final finals = <core.ObjectId, (core.SlideObject, core.Geometry)>{};
+    for (final a in _ancestorsDeepestFirst(chosen)) {
+      _refit(a, finals, extra: added);
+    }
+    final writes = _geometryWrites(finals);
     final copies = <core.ObjectId, core.ObjectId>{};
     edit('Duplicate', (tx) {
       for (final l in plan) {
@@ -289,9 +311,12 @@ extension ObjectCommands on DocumentSession {
           tx,
           parent,
           list,
-          _translated(l.object, d.dx, d.dy),
+          shifted[l.object.id]!,
           index: l.index + 1,
         );
+      }
+      for (final (id, key, value) in writes) {
+        tx.set(id, key, value);
       }
     });
     final ids = [for (final l in chosen) copies[l.object.id]!];
@@ -398,6 +423,21 @@ extension ObjectCommands on DocumentSession {
         if (l.object.object is core.Group && !_locked(l)) l,
     ])..sort((a, b) => b.index.compareTo(a.index));
     if (groups.isEmpty) return;
+    // Enclosing groups now hold the children in place of the group.
+    final removed = {for (final g in groups) g.object.id};
+    final added = <core.ObjectId, List<core.Geometry>>{};
+    for (final g in groups) {
+      if (g.ancestors.isEmpty) continue;
+      added.putIfAbsent(g.ancestors.last.id, () => []).addAll([
+        for (final c in (g.object.object as core.Group).children)
+          if (c.object is! core.UnknownObject) c.object.geometry,
+      ]);
+    }
+    final finals = <core.ObjectId, (core.SlideObject, core.Geometry)>{};
+    for (final a in _ancestorsDeepestFirst(groups)) {
+      _refit(a, finals, removed: removed, extra: added);
+    }
+    final writes = _geometryWrites(finals);
     final children = <core.ObjectId>[];
     edit('Ungroup', (tx) {
       for (final g in groups) {
@@ -410,6 +450,9 @@ extension ObjectCommands on DocumentSession {
           children.add(c.id);
         }
         tx.delete(g.object.id);
+      }
+      for (final (id, key, value) in writes) {
+        tx.set(id, key, value);
       }
     });
     select(
@@ -558,17 +601,21 @@ extension ObjectCommands on DocumentSession {
   }
 
   /// Sets [group]'s entry in [out] to the bounding box of its known
-  /// children not in [removed] (using their entries in [out] when present),
-  /// keeping the group's flips. No children: unchanged.
+  /// children not in [removed] (using their entries in [out] when present)
+  /// plus the geometries [added] to it in [extra] (children the edit
+  /// creates or moves in), keeping the group's flips. No children:
+  /// unchanged.
   void _refit(
     core.SlideObject group,
     Map<core.ObjectId, (core.SlideObject, core.Geometry)> out, {
     Set<core.ObjectId> removed = const {},
+    Map<core.ObjectId, List<core.Geometry>> extra = const {},
   }) {
     final gs = [
       for (final c in (group.object as core.Group).children)
         if (c.object is! core.UnknownObject && !removed.contains(c.id))
           out[c.id]?.$2 ?? c.object.geometry,
+      ...?extra[group.id],
     ];
     if (gs.isEmpty) return;
     final box = boundingGeometry(gs);
@@ -692,6 +739,9 @@ void _swap<T>(List<T> l, int i, int j) {
   l[j] = t;
 }
 
+/// Whether [l]'s object or an enclosing group is locked. Only the object's
+/// own lock and its ancestors' count: a locked child of an unlocked group
+/// still moves, resizes and is deleted together with that group.
 bool _locked(core.ObjectLocation l) =>
     l.object.object.locked || l.ancestors.any((a) => a.object.locked);
 
