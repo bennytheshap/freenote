@@ -1,0 +1,163 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:freenote/app/app.dart';
+import 'package:freenote/app/app_state.dart';
+import 'package:freenote/commands/commands.dart';
+import 'package:freenote/document/recent_files.dart';
+import 'package:freenote/main.dart' as app_main;
+import 'package:freenote/shell/editor_window.dart';
+import 'package:freenote/shell/toolbar.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:macos_ui/macos_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+
+import '../test/support/fakes.dart';
+
+/// Starts the app the way `main` does, against a throwaway support directory,
+/// in-memory preferences and plain-path bookmarks (a temp path needs no
+/// user-granted access, so the real security-scoped store is not involved).
+Future<AppState> launch(
+  WidgetTester t, {
+  required Directory support,
+  required FakeFileDialogs dialogs,
+}) async {
+  final key = GlobalKey<NavigatorState>();
+  final services = await app_main.createServices(
+    dialogs: dialogs,
+    supportDirectory: support,
+    prefs: SharedPreferencesAsync(),
+    bookmarks: const PlainPathBookmarkStore(),
+    navigatorKey: key,
+  );
+  final state = await app_main.createAppState(services);
+  await t.pumpWidget(FreenoteApp(navigatorKey: key, state: state));
+  await t.pump(const Duration(milliseconds: 100));
+  return state;
+}
+
+/// Presses [key] with Cmd (and optionally Shift) held, through the real key
+/// event path, so the app's Shortcuts map dispatches it.
+Future<void> chord(
+  WidgetTester t,
+  LogicalKeyboardKey key, {
+  bool shift = false,
+}) async {
+  await t.sendKeyDownEvent(LogicalKeyboardKey.meta);
+  if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
+  await t.sendKeyEvent(key);
+  if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
+  await t.sendKeyUpEvent(LogicalKeyboardKey.meta);
+  await t.pump(const Duration(milliseconds: 200));
+}
+
+Future<void> waitFor(WidgetTester t, bool Function() done) async {
+  for (var i = 0; i < 100 && !done(); i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
+  expect(done(), isTrue, reason: 'condition not reached in time');
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tmp;
+  late Directory support;
+  late FakeFileDialogs dialogs;
+
+  setUp(() {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    tmp = Directory.systemTemp.createTempSync('freenote_flow');
+    support = Directory('${tmp.path}/support')..createSync();
+    dialogs = FakeFileDialogs();
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  testWidgets('new → edit → save → close → reopen from recents', (t) async {
+    final file = '${tmp.path}/Talk.freenote';
+    dialogs.saveAnswers.add(file);
+    final state = await launch(t, support: support, dialogs: dialogs);
+
+    expect(find.text('New'), findsOneWidget);
+    await t.tap(find.text('New'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(state.session!.presentation.slides, hasLength(1));
+
+    await chord(t, LogicalKeyboardKey.keyN, shift: true);
+    await chord(t, LogicalKeyboardKey.keyN, shift: true);
+    expect(state.session!.presentation.slides, hasLength(3));
+
+    // View > Notes has no shortcut; run its command from the command table.
+    FreenoteCommands(state).run(CommandId.toggleNotes);
+    await t.pump(const Duration(milliseconds: 300));
+    final notes = find.byKey(const Key('notes'));
+    expect(notes, findsOneWidget);
+    await t.tap(notes);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.enterText(
+      find.descendant(of: notes, matching: find.byType(EditableText)),
+      'Hello',
+    );
+    await t.pump(const Duration(seconds: 1));
+    String notesOf(int i) =>
+        state.session!.presentation.slides[i].presenterNotes?.plainText ?? '';
+    expect(notesOf(2), 'Hello');
+
+    await chord(t, LogicalKeyboardKey.keyS);
+    await waitFor(t, () => File(file).existsSync() && !state.session!.isDirty);
+    expect(FreenoteToolBar.titleFor(state), 'Talk');
+
+    // Edit shortcuts act on the document, not on the notes text field.
+    Focus.of(t.element(find.byType(EditorWindow))).requestFocus();
+    await t.pump(const Duration(milliseconds: 100));
+    await chord(t, LogicalKeyboardKey.keyZ);
+    expect(notesOf(2), '');
+    expect(FreenoteToolBar.titleFor(state), 'Talk — Edited');
+    await chord(t, LogicalKeyboardKey.keyZ, shift: true);
+    expect(notesOf(2), 'Hello');
+
+    // Redo returns to the saved content; save again so close is silent.
+    await chord(t, LogicalKeyboardKey.keyS);
+    await waitFor(t, () => !state.session!.isDirty);
+    await chord(t, LogicalKeyboardKey.keyW);
+    await waitFor(t, () => state.session == null);
+    expect(find.text('Talk'), findsOneWidget); // listed under Recent
+
+    await t.tap(find.text('Talk'));
+    await waitFor(t, () => state.session != null);
+    expect(state.session!.presentation.slides, hasLength(3));
+    expect(notesOf(2), 'Hello');
+    state.dispose();
+  });
+
+  testWidgets('crash recovery reopens an unsaved deck', (t) async {
+    final first = await launch(t, support: support, dialogs: dialogs);
+    await t.tap(find.text('New'));
+    await t.pump(const Duration(milliseconds: 300));
+    await chord(t, LogicalKeyboardKey.keyN, shift: true);
+    expect(first.session!.presentation.slides, hasLength(2));
+    // Let the autosaver write the recovery file.
+    final recovery = Directory('${support.path}/Autosave');
+    await waitFor(
+      t,
+      () =>
+          recovery.existsSync() &&
+          recovery.listSync().any((e) => e.path.endsWith('.freenote')),
+    );
+
+    // "Crash": throw the running app away without any quit flow, and start
+    // again from scratch with the same support directory.
+    await t.pumpWidget(const SizedBox.shrink());
+    final second = await launch(t, support: support, dialogs: dialogs);
+    expect(second.session, isNotNull);
+    expect(second.session!.presentation.slides, hasLength(2));
+    expect(FreenoteToolBar.titleFor(second), 'Untitled — Edited');
+    expect(find.byType(MacosWindow), findsWidgets);
+    second.dispose();
+  });
+}
