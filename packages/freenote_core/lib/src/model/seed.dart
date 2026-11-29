@@ -23,7 +23,7 @@ void seedPresentation(TxBuilder tx, Presentation p) {
       Prop.slideSize: size2WithUnknownToJson(p.slideSize, p.slideSizeUnknown),
       Prop.themeName: p.themeName,
       if (p.themeUnknown.isNotEmpty) Prop.themeExt: p.themeUnknown,
-      Prop.stylesheet: p.stylesheet,
+      Prop.stylesheet: p.stylesheet.toJson(),
       ..._prefixed(p.unknown),
     },
   );

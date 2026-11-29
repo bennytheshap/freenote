@@ -278,11 +278,29 @@ Presentation fullPresentation() {
   return Presentation(
     slideSize: (width: 1024, height: 768),
     themeName: 'Gradient',
-    stylesheet: const {
-      'paragraph_styles': {
-        'Title': {'font_size': 64, 'bold': true},
+    stylesheet: Stylesheet(
+      palette: [Color(0.1, 0.2, 0.8, 1)],
+      paragraphStyles: [
+        ParagraphStyleDef(
+          name: 'Title',
+          character: CharacterProperties(fontSize: 64, bold: true),
+          paragraph: ParagraphProperties(alignment: ParagraphAlignment.center),
+        ),
+      ],
+      objectStyles: {
+        ObjectStyleKind.shape: [
+          ObjectStyleDef(
+            id: 'shape_1',
+            name: 'Blue filled shape',
+            fill: ColorFill(Color(0.1, 0.2, 0.8, 1)),
+            stroke: Stroke(color: Color(0, 0, 0, 1), width: 2),
+            opacity: 0.8,
+            textColor: Color(1, 1, 1, 1),
+          ),
+        ],
       },
-    },
+      unknown: const {'x_future': 1},
+    ),
     layouts: layouts,
     slides: slides,
     unknown: const {

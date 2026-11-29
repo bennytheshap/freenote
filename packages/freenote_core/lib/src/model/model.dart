@@ -6,6 +6,7 @@
 
 import 'json_helpers.dart';
 import 'schema.dart';
+import 'stylesheet.dart';
 import 'values.dart';
 
 /// The shape presets [ShapePath.preset] knows. Other names are kept as-is
@@ -110,7 +111,7 @@ final class Presentation {
   Presentation({
     this.slideSize = kDefaultSlideSize,
     this.themeName = kDefaultThemeName,
-    Map<String, Object?> stylesheet = const {},
+    Stylesheet? stylesheet,
     List<SlideLayout> layouts = const [],
     List<Slide> slides = const [],
     Map<String, Object?> slideSizeUnknown = const {},
@@ -118,7 +119,7 @@ final class Presentation {
     Map<String, Object?> unknown = const {},
   }) : slideSizeUnknown = Map.unmodifiable(slideSizeUnknown),
        themeUnknown = Map.unmodifiable(themeUnknown),
-       stylesheet = Map.unmodifiable(stylesheet),
+       stylesheet = stylesheet ?? Stylesheet.empty,
        layouts = List.unmodifiable(layouts),
        slides = List.unmodifiable(slides),
        unknown = Map.unmodifiable(unknown);
@@ -137,7 +138,7 @@ final class Presentation {
       themeName: themeName,
       slideSizeUnknown: slideSizeUnknown,
       themeUnknown: themeUnknown,
-      stylesheet: r.read('stylesheet', parseMap) ?? const {},
+      stylesheet: r.read('stylesheet', Stylesheet.fromJson) ?? Stylesheet.empty,
       layouts: r.need(
         'layouts',
         (v) => [for (final l in asList(v, 'layouts')) SlideLayout.fromJson(l)],
@@ -160,8 +161,8 @@ final class Presentation {
   /// Keys inside `theme` other than `name`.
   final Map<String, Object?> themeUnknown;
 
-  /// Named paragraph/character styles; opaque JSON in this plan.
-  final Map<String, Object?> stylesheet;
+  /// The palette, named paragraph styles and object styles.
+  final Stylesheet stylesheet;
   final List<SlideLayout> layouts;
   final List<Slide> slides;
   final Map<String, Object?> unknown;
@@ -170,7 +171,7 @@ final class Presentation {
     'id': id,
     'slide_size': size2WithUnknownToJson(slideSize, slideSizeUnknown),
     'theme': {...themeUnknown, 'name': themeName},
-    'stylesheet': stylesheet,
+    'stylesheet': stylesheet.toJson(),
     'layouts': [for (final l in layouts) l.toJson()],
     'slides': [for (final s in slides) s.toJson()],
     ...unknown,
@@ -183,7 +184,7 @@ final class Presentation {
       other.themeName == themeName &&
       sameUnknown(other.slideSizeUnknown, slideSizeUnknown) &&
       sameUnknown(other.themeUnknown, themeUnknown) &&
-      deepEquality.equals(other.stylesheet, stylesheet) &&
+      other.stylesheet == stylesheet &&
       deepEquality.equals(other.layouts, layouts) &&
       deepEquality.equals(other.slides, slides) &&
       sameUnknown(other.unknown, unknown);
@@ -194,7 +195,7 @@ final class Presentation {
     themeName,
     unknownHash(slideSizeUnknown),
     unknownHash(themeUnknown),
-    deepEquality.hash(stylesheet),
+    stylesheet,
     deepEquality.hash(layouts),
     deepEquality.hash(slides),
     unknownHash(unknown),

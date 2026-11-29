@@ -3,6 +3,7 @@ import '../ids.dart';
 import 'json_helpers.dart';
 import 'model.dart';
 import 'schema.dart';
+import 'stylesheet.dart';
 import 'values.dart';
 
 /// Builds the typed model from the live nodes of [store], starting at the
@@ -33,7 +34,8 @@ Presentation projectPresentation(DocStore store) {
       (kDefaultSlideSize, const <String, Object?>{});
   final themeName = r.read(Prop.themeName, parseString) ?? kDefaultThemeName;
   final themeUnknown = r.read(Prop.themeExt, parseMap) ?? const {};
-  final stylesheet = r.read(Prop.stylesheet, parseMap) ?? const {};
+  final stylesheet =
+      r.read(Prop.stylesheet, Stylesheet.fromJson) ?? Stylesheet.empty;
   return Presentation(
     slideSize: slideSize,
     themeName: themeName,

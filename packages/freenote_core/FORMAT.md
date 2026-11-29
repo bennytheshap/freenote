@@ -70,6 +70,25 @@ it mirrors the `.keyx` presentation model; every object of a known type
 carries `"type_identifier": "org.getdown.freenote.content.<name>"`; every object
 allows additional properties, which readers keep and write back.
 
+### Stylesheet
+
+`stylesheet` is an *untagged* object (no `type_identifier`), so a presentation
+without styles writes `"stylesheet": {}`, exactly as before this section was
+added. Every key is optional and omitted when empty:
+
+- `palette`: array of colours (`color` unions).
+- `paragraph_styles`: array of `{"name", "character", "paragraph"}`
+  (`paragraph-style`; `character` is `character-properties`, `paragraph` is
+  `paragraph-properties`). Names are unique; paragraphs refer to a style by
+  `style_name`.
+- `object_styles`: untagged object keyed by `text`, `shape`, `line`, `image`,
+  each an array of `object-style`: `{"id", "name"?, "fill"?, "stroke"?,
+  "shadow"?, "opacity"? (0..1, omitted when 1), "text_color"?, "mask"?}`.
+
+Unknown keys at every level are preserved. A malformed part (a non-array
+`palette`, an `opacity` outside 0..1, an unrecognised `object_styles` kind)
+is kept verbatim and written back untouched rather than failing the open.
+
 ## 4. `history/ops.jsonl`
 
 The op log: one JSON object per line (UTF-8, `\n` separated), in the order
@@ -145,7 +164,8 @@ Absent properties take their defaults. Nested values are single registers
 holding the model value's JSON shape (without `type_identifier`s).
 
 - **presentation**: `slide_size` (`{"width", "height"}` plus extra keys),
-  `theme_name`, `theme_ext` (map of extra `theme` keys), `stylesheet`.
+  `theme_name`, `theme_ext` (map of extra `theme` keys), `stylesheet` (the
+  untagged stylesheet JSON above, as a single register).
 - **layout**: `name`, `background` (fill).
 - **slide**: `layout` (layout name), `is_skipped`, `background` (fill),
   `presenter_notes` (text).

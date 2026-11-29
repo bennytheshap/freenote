@@ -41,13 +41,56 @@
         "id": { "type": "string" },
         "slide_size": { "$ref": "#/$defs/size" },
         "theme": { "$ref": "#/$defs/theme" },
-        "stylesheet": {
-          "description": "Named paragraph and character styles.",
-          "type": "object"
-        },
+        "stylesheet": { "$ref": "#/$defs/stylesheet" },
         "layouts": { "type": "array", "items": { "$ref": "#/$defs/slide_layout" } },
         "slides": { "type": "array", "items": { "$ref": "#/$defs/slide" } },
         "extensions": { "$ref": "#/$defs/extensions" }
+      },
+      "additionalProperties": true
+    },
+    "stylesheet": {
+      "description": "Palette, named paragraph styles and per-kind object styles. The stylesheet and its object_styles container are untagged (no type_identifier) so an empty stylesheet is {}; every part is optional and omitted when empty.",
+      "type": "object",
+      "properties": {
+        "palette": { "type": "array", "items": { "$ref": "#/$defs/color" } },
+        "paragraph_styles": { "type": "array", "items": { "$ref": "#/$defs/paragraph_style" } },
+        "object_styles": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "array", "items": { "$ref": "#/$defs/object_style" } },
+            "shape": { "type": "array", "items": { "$ref": "#/$defs/object_style" } },
+            "line": { "type": "array", "items": { "$ref": "#/$defs/object_style" } },
+            "image": { "type": "array", "items": { "$ref": "#/$defs/object_style" } }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "paragraph_style": {
+      "type": "object",
+      "required": ["type_identifier", "name"],
+      "properties": {
+        "type_identifier": { "const": "org.getdown.freenote.content.paragraph-style" },
+        "name": { "type": "string" },
+        "character": { "$ref": "#/$defs/character_properties" },
+        "paragraph": { "$ref": "#/$defs/paragraph_properties" }
+      },
+      "additionalProperties": true
+    },
+    "object_style": {
+      "type": "object",
+      "required": ["type_identifier", "id"],
+      "properties": {
+        "type_identifier": { "const": "org.getdown.freenote.content.object-style" },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "fill": { "$ref": "#/$defs/fill" },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "shadow": { "$ref": "#/$defs/shadow" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "text_color": { "$ref": "#/$defs/color" },
+        "mask": { "$ref": "#/$defs/path" }
       },
       "additionalProperties": true
     },

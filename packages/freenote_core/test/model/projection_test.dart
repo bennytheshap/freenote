@@ -28,7 +28,7 @@ void main() {
     expect(p.id, kPresentationId);
     expect(p.slideSize, (width: 1920.0, height: 1080.0));
     expect(p.themeName, 'Basic White');
-    expect(p.stylesheet, isEmpty);
+    expect(p.stylesheet.isEmpty, isTrue);
     expect(p.layouts, isEmpty);
     expect(p.slides, isEmpty);
     expect(p.unknown, isEmpty);

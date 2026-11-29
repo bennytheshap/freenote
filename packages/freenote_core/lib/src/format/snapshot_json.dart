@@ -4,8 +4,10 @@
 /// The snapshot is the model's `toJson()` shape with
 /// `"type_identifier": "org.getdown.freenote.content.<name>"` added to every object of
 /// a known type (mirroring `.keyx`, under our own prefix). Dictionaries
-/// (`stylesheet`, shape `params`), unknown entries and values of unknown
-/// union variants are written exactly as held, without identifiers.
+/// (shape `params`), unknown entries and values of unknown
+/// union variants are written exactly as held, without identifiers. The
+/// `stylesheet` and its `object_styles` are untagged containers (so an empty
+/// stylesheet stays `{}`); the value objects inside them are tagged.
 ///
 /// On read the type of an object is decided by where it is, not by its
 /// identifier: `type_identifier` is removed from every object at a known
@@ -56,9 +58,13 @@ sealed class _Type {}
 
 /// An object type: its identifier name and the types of its known fields.
 final class _Obj implements _Type {
-  _Obj(this.name, this.fields);
+  _Obj(this.name, this.fields, {this.tagSelf = true});
 
   final String name;
+
+  /// False for objects that never carry `type_identifier` themselves (the
+  /// stylesheet), so an empty one stays `{}`.
+  final bool tagSelf;
   final Map<String, _Type Function()> fields;
 }
 
@@ -78,12 +84,12 @@ Object? _walk(Object? v, _Type type, {required bool tag}) {
       return v is List<Object?>
           ? [for (final x in v) _walk(x, item(), tag: tag)]
           : v;
-    case _Obj(:final name, :final fields):
+    case _Obj(:final name, :final fields, :final tagSelf):
       if (v is! Map<String, Object?>) return v;
       return {
-        if (tag) kTypeIdentifierKey: '$kTypeIdentifierPrefix$name',
+        if (tag && tagSelf) kTypeIdentifierKey: '$kTypeIdentifierPrefix$name',
         for (final MapEntry(:key, :value) in v.entries)
-          if (key != kTypeIdentifierKey)
+          if (!tagSelf || key != kTypeIdentifierKey)
             key: switch (fields[key]) {
               final fieldType? => _walk(value, fieldType(), tag: tag),
               null => value,
@@ -101,10 +107,33 @@ abstract final class _Types {
   static final _Obj presentation = _Obj('presentation', {
     'slide_size': () => size,
     'theme': () => theme,
+    'stylesheet': () => stylesheet,
     'layouts': () => _ListOf(() => layout),
     'slides': () => _ListOf(() => slide),
   });
   static final _Obj theme = _Obj('theme', {});
+  static final _Obj stylesheet = _Obj('stylesheet', {
+    'palette': () => _ListOf(() => color),
+    'paragraph_styles': () => _ListOf(() => paragraphStyle),
+    'object_styles': () => objectStyles,
+  }, tagSelf: false);
+  static final _Obj paragraphStyle = _Obj('paragraph-style', {
+    'character': () => characterProperties,
+    'paragraph': () => paragraphProperties,
+  });
+  static final _Obj objectStyles = _Obj('object-styles', {
+    'text': () => _ListOf(() => objectStyle),
+    'shape': () => _ListOf(() => objectStyle),
+    'line': () => _ListOf(() => objectStyle),
+    'image': () => _ListOf(() => objectStyle),
+  }, tagSelf: false);
+  static final _Obj objectStyle = _Obj('object-style', {
+    'fill': () => fill,
+    'stroke': () => stroke,
+    'shadow': () => shadow,
+    'mask': () => path,
+    'text_color': () => color,
+  });
   static final _Obj layout = _Obj('slide-layout', {
     'background': () => fill,
     'contents': () => slideObjects,

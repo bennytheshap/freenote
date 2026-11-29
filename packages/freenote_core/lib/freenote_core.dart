@@ -18,4 +18,5 @@ export 'src/model/projection.dart';
 export 'src/model/queries.dart';
 export 'src/model/schema.dart';
 export 'src/model/seed.dart';
+export 'src/model/stylesheet.dart';
 export 'src/model/values.dart';
