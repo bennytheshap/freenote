@@ -6,22 +6,20 @@ import 'values.dart';
 
 /// Writes [p] into [tx] as nodes and props, keeping every object id.
 ///
-/// The root node always gets the id [kPresentationId] (whatever [p.id]
-/// says), since that is where [projectPresentation] reads it. Null optional
-/// fields are not written, and each object's `unknown` entries are written
-/// back as props. Two kinds of `unknown` have no place in the store and are
-/// handled as follows: [SlideObject.unknown] is written onto the shared node
-/// (so it projects into [CanvasObject.unknown]), and [Geometry.unknown] is
-/// dropped.
+/// The root node gets the id [kPresentationId]. Null optional fields are not
+/// written. Each object's `unknown` entries are written as props after its
+/// known fields, so a raw value kept under a known key wins over the
+/// field's default. [Geometry.unknown] and [SlideObject.unknown] go into the
+/// `geometry_ext` and `slide_object_ext` registers when non-empty.
 void seedPresentation(TxBuilder tx, Presentation p) {
   tx.create(
     NodeType.presentation,
     id: kPresentationId,
     props: {
-      ...p.unknown,
       Prop.slideSize: size2ToJson(p.slideSize),
       Prop.themeName: p.themeName,
       Prop.stylesheet: p.stylesheet,
+      ...p.unknown,
     },
   );
   for (final layout in p.layouts) {
@@ -31,9 +29,9 @@ void seedPresentation(TxBuilder tx, Presentation p) {
       parent: kPresentationId,
       list: ListName.layouts,
       props: {
-        ...layout.unknown,
         Prop.name: layout.name,
         Prop.background: ?layout.background?.toJson(),
+        ...layout.unknown,
       },
     );
     _seedObjects(tx, layout.id, ListName.contents, layout.contents);
@@ -45,11 +43,11 @@ void seedPresentation(TxBuilder tx, Presentation p) {
       parent: kPresentationId,
       list: ListName.slides,
       props: {
-        ...slide.unknown,
         Prop.layout: ?slide.layout,
         Prop.isSkipped: slide.isSkipped,
         Prop.background: ?slide.background?.toJson(),
         Prop.presenterNotes: ?slide.presenterNotes?.toJson(),
+        ...slide.unknown,
       },
     );
     _seedObjects(tx, slide.id, ListName.contents, slide.contents);
@@ -102,8 +100,6 @@ void _seedObjects(
       parent: parent,
       list: list,
       props: {
-        ...o.unknown,
-        ...c.unknown,
         Prop.sourceKind: o.sourceKind.name,
         Prop.placeholderType: ?o.placeholderType?.jsonName,
         Prop.isVisible: o.isVisible,
@@ -112,7 +108,10 @@ void _seedObjects(
         Prop.rotation: c.geometry.rotation,
         Prop.opacity: c.opacity,
         Prop.locked: c.locked,
+        if (c.geometry.unknown.isNotEmpty) Prop.geometryExt: c.geometry.unknown,
+        if (o.unknown.isNotEmpty) Prop.slideObjectExt: o.unknown,
         ...specific,
+        ...c.unknown,
       },
     );
     if (c is Group) _seedObjects(tx, o.id, ListName.children, c.children);

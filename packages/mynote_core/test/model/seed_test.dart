@@ -69,6 +69,16 @@ void main() {
       'group-shape',
       'group-inner',
     ]);
+    // Geometry and slide-object unknowns have their own registers.
+    expect(shape.props[Prop.geometryExt], {'flip_horizontal': true});
+    expect(shape.props[Prop.slideObjectExt], {
+      'build_in': {'effect': 'fade'},
+    });
+    expect(shape.props.containsKey('build_in'), isFalse);
+    expect(
+      store.node('slide-1-body')!.props.containsKey(Prop.geometryExt),
+      isFalse,
+    );
     // Absent optional fields are not written.
     expect(store.node('slide-3')!.props.containsKey(Prop.background), isFalse);
   });
@@ -176,6 +186,91 @@ void main() {
     );
   });
 
+  test('presentation id is always kPresentationId', () {
+    final full = fullPresentation();
+    expect(full.id, kPresentationId);
+    final json = {...full.toJson(), 'id': 'other-tool-id'};
+    expect(Presentation.fromJson(json).id, kPresentationId);
+    expect(Presentation.fromJson(json), full);
+  });
+
+  test('unknown Fill variant round-trips through fromJson and toJson', () {
+    final future = {
+      'pattern': {'name': 'plaid', 'scale': 2},
+    };
+    final json = textboxJson(fill: future);
+    final object = CanvasObject.fromJson(json) as Textbox;
+    expect(object.fill, isNull);
+    expect(object.unknown, {'fill': future});
+    expect(object.toJson(), json);
+  });
+
+  test('malformed fill: save then load still loads and keeps the value', () {
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Build', (tx) {
+      seedPresentation(tx, fullPresentation());
+      tx.set('slide-1-title', Prop.fill, 'not a fill');
+    });
+    final saved = jsonEncode(projectPresentation(editor.store).toJson());
+    final loaded = Presentation.fromJson(jsonDecode(saved));
+    final title = loaded.slides.first.contents.first.object as Textbox;
+    expect(title.fill, isNull);
+    expect(title.unknown['fill'], 'not a fill');
+    expect(loaded, projectPresentation(editor.store));
+  });
+
+  test('lenient subfields: stroke pattern and paragraph properties', () {
+    final red = Color(1, 0, 0, 1).toJson();
+    expect(
+      Stroke.fromJson({'color': red, 'width': 1}),
+      Stroke(color: Color(1, 0, 0, 1), width: 1),
+    );
+    final dashDot = {'color': red, 'width': 1.0, 'pattern': 'dash_dot'};
+    final stroke = Stroke.fromJson(dashDot);
+    expect(stroke.pattern, StrokePattern.solid);
+    expect(stroke.unknown, {'pattern': 'dash_dot'});
+    expect(stroke.toJson(), dashDot);
+    // A non-sRGB colour is kept raw by the object that holds it.
+    final p3 = {
+      'rgba': {
+        'color_space': 'display_p3',
+        'red': 1,
+        'green': 0,
+        'blue': 0,
+        'alpha': 1,
+      },
+    };
+    final chars = CharacterProperties.fromJson({'color': p3, 'bold': true});
+    expect(chars.color, isNull);
+    expect(chars.bold, isTrue);
+    expect(chars.toJson(), {'bold': true, 'color': p3});
+  });
+
+  test('structural errors still throw FormatException', () {
+    final ok = textboxJson();
+    expect(
+      () => CanvasObject.fromJson({...ok, 'shape': ok['textbox']}),
+      throwsFormatException,
+    );
+    expect(() => CanvasObject.fromJson({}), throwsFormatException);
+    expect(() => SlideObject.fromJson({'object': ok}), throwsFormatException);
+    expect(
+      () => SlideLayout.fromJson({'id': 'l', 'name': 'L'}),
+      throwsFormatException,
+    );
+    expect(
+      () => Presentation.fromJson({'id': 'p', 'slides': <Object?>[]}),
+      throwsFormatException,
+    );
+    expect(
+      () => Presentation.fromJson({
+        'layouts': <Object?>[],
+        'slides': <Object?>[],
+      }),
+      throwsFormatException,
+    );
+  });
+
   test('equality is deep', () {
     expect(fullPresentation(), fullPresentation());
     expect(fullPresentation().hashCode, fullPresentation().hashCode);
@@ -185,3 +280,17 @@ void main() {
     );
   });
 }
+
+Map<String, Object?> textboxJson({Object? fill}) => {
+  'textbox': {
+    'geometry': {
+      'position': {'x': 0.0, 'y': 0.0},
+      'size': {'width': 1.0, 'height': 1.0},
+      'rotation': 0.0,
+    },
+    'opacity': 1.0,
+    'locked': false,
+    'text': {'paragraphs': <Object?>[]},
+    'fill': ?fill,
+  },
+};

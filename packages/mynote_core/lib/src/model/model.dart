@@ -1,3 +1,8 @@
+// JSON conventions: see the comment at the top of values.dart. Structural
+// errors that still throw [FormatException]: a missing `id` (slide, layout,
+// slide object) or `layouts`/`slides`/`contents`/`children` list, and a
+// canvas object that is not exactly one recognised variant key.
+
 import 'json_helpers.dart';
 import 'schema.dart';
 import 'values.dart';
@@ -28,14 +33,19 @@ final class ShapePath {
        unknown = Map.unmodifiable(unknown);
 
   factory ShapePath.fromJson(Object? json) {
-    final m = asMap(json, 'path');
-    return ShapePath(asString(field(m, 'preset', 'path'), 'preset'), {
-      for (final MapEntry(:key, :value) in asMap(
-        m['params'] ?? const <String, Object?>{},
-        'params',
-      ).entries)
-        key: asDouble(value, 'param $key'),
-    }, unknown: unknownOf(m, const {'preset', 'params'}));
+    final r = PropReader(asMap(json, 'path'), 'path');
+    return ShapePath(
+      r.need('preset', parseString),
+      r.read(
+            'params',
+            (v) => {
+              for (final MapEntry(:key, :value) in asMap(v, 'params').entries)
+                key: asDouble(value, 'param $key'),
+            },
+          ) ??
+          const {},
+      unknown: r.unknown,
+    );
   }
 
   final String preset;
@@ -43,9 +53,9 @@ final class ShapePath {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'preset': preset,
     'params': {...params},
+    ...unknown,
   };
 
   @override
@@ -91,9 +101,11 @@ SourceKind sourceKindFromJson(Object? json) =>
 ///
 /// JSON: `{"id", "slide_size": {"width", "height"}, "theme": {"name"},
 /// "stylesheet", "layouts", "slides"}`.
+///
+/// [id] is always [kPresentationId], the id of the store's root node:
+/// [Presentation.fromJson] requires an `id` but normalises any value to it.
 final class Presentation {
   Presentation({
-    this.id = kPresentationId,
     this.slideSize = kDefaultSlideSize,
     this.themeName = kDefaultThemeName,
     Map<String, Object?> stylesheet = const {},
@@ -106,40 +118,30 @@ final class Presentation {
        unknown = Map.unmodifiable(unknown);
 
   factory Presentation.fromJson(Object? json) {
-    final m = asMap(json, 'presentation');
-    const what = 'presentation';
+    final r = PropReader(asMap(json, 'presentation'), 'presentation');
+    r.need('id', (v) => v);
     return Presentation(
-      id: asString(field(m, 'id', what), 'id'),
-      slideSize: optional(m, 'slide_size', size2FromJson) ?? kDefaultSlideSize,
+      slideSize: r.read('slide_size', size2FromJson) ?? kDefaultSlideSize,
       themeName:
-          optional(
-            m,
+          r.read(
             'theme',
             (v) => asString(field(asMap(v, 'theme'), 'name', 'theme'), 'name'),
           ) ??
           kDefaultThemeName,
-      stylesheet:
-          optional(m, 'stylesheet', (v) => asMap(v, 'stylesheet')) ?? const {},
-      layouts: [
-        for (final l in asList(field(m, 'layouts', what), 'layouts'))
-          SlideLayout.fromJson(l),
-      ],
-      slides: [
-        for (final s in asList(field(m, 'slides', what), 'slides'))
-          Slide.fromJson(s),
-      ],
-      unknown: unknownOf(m, const {
-        'id',
-        'slide_size',
-        'theme',
-        'stylesheet',
+      stylesheet: r.read('stylesheet', parseMap) ?? const {},
+      layouts: r.need(
         'layouts',
+        (v) => [for (final l in asList(v, 'layouts')) SlideLayout.fromJson(l)],
+      ),
+      slides: r.need(
         'slides',
-      }),
+        (v) => [for (final s in asList(v, 'slides')) Slide.fromJson(s)],
+      ),
+      unknown: r.unknown,
     );
   }
 
-  final String id;
+  String get id => kPresentationId;
   final Size2 slideSize;
   final String themeName;
 
@@ -150,19 +152,18 @@ final class Presentation {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'id': id,
     'slide_size': size2ToJson(slideSize),
     'theme': {'name': themeName},
     'stylesheet': stylesheet,
     'layouts': [for (final l in layouts) l.toJson()],
     'slides': [for (final s in slides) s.toJson()],
+    ...unknown,
   };
 
   @override
   bool operator ==(Object other) =>
       other is Presentation &&
-      other.id == id &&
       other.slideSize == slideSize &&
       other.themeName == themeName &&
       deepEquality.equals(other.stylesheet, stylesheet) &&
@@ -172,7 +173,6 @@ final class Presentation {
 
   @override
   int get hashCode => Object.hash(
-    id,
     slideSize,
     themeName,
     deepEquality.hash(stylesheet),
@@ -182,9 +182,8 @@ final class Presentation {
   );
 }
 
-List<SlideObject> _contentsFromJson(Map<String, Object?> m, String what) => [
-  for (final o in asList(field(m, 'contents', what), 'contents'))
-    SlideObject.fromJson(o),
+List<SlideObject> _objectList(Object? v) => [
+  for (final o in asList(v, 'objects')) SlideObject.fromJson(o),
 ];
 
 /// A slide layout (master). Slides refer to it by [name].
@@ -201,14 +200,13 @@ final class SlideLayout {
        unknown = Map.unmodifiable(unknown);
 
   factory SlideLayout.fromJson(Object? json) {
-    final m = asMap(json, 'slide layout');
-    const what = 'slide layout';
+    final r = PropReader(asMap(json, 'slide layout'), 'slide layout');
     return SlideLayout(
-      id: asString(field(m, 'id', what), 'id'),
-      name: asString(field(m, 'name', what), 'name'),
-      background: optional(m, 'background', Fill.fromJson),
-      contents: _contentsFromJson(m, what),
-      unknown: unknownOf(m, const {'id', 'name', 'background', 'contents'}),
+      id: r.need('id', parseString),
+      name: r.read('name', parseString) ?? '',
+      background: r.read('background', Fill.fromJson),
+      contents: r.need('contents', _objectList),
+      unknown: r.unknown,
     );
   }
 
@@ -219,11 +217,11 @@ final class SlideLayout {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'id': id,
     'name': name,
     'background': ?background?.toJson(),
     'contents': [for (final o in contents) o.toJson()],
+    ...unknown,
   };
 
   @override
@@ -260,24 +258,15 @@ final class Slide {
        unknown = Map.unmodifiable(unknown);
 
   factory Slide.fromJson(Object? json) {
-    final m = asMap(json, 'slide');
-    const what = 'slide';
+    final r = PropReader(asMap(json, 'slide'), 'slide');
     return Slide(
-      id: asString(field(m, 'id', what), 'id'),
-      layout: optional(m, 'layout', (v) => asString(v, 'layout')),
-      isSkipped:
-          optional(m, 'is_skipped', (v) => asBool(v, 'is_skipped')) ?? false,
-      background: optional(m, 'background', Fill.fromJson),
-      presenterNotes: optional(m, 'presenter_notes', Text.fromJson),
-      contents: _contentsFromJson(m, what),
-      unknown: unknownOf(m, const {
-        'id',
-        'layout',
-        'is_skipped',
-        'background',
-        'presenter_notes',
-        'contents',
-      }),
+      id: r.need('id', parseString),
+      layout: r.read('layout', parseString),
+      isSkipped: r.read('is_skipped', parseBool) ?? false,
+      background: r.read('background', Fill.fromJson),
+      presenterNotes: r.read('presenter_notes', Text.fromJson),
+      contents: r.need('contents', _objectList),
+      unknown: r.unknown,
     );
   }
 
@@ -290,13 +279,13 @@ final class Slide {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'id': id,
     'layout': ?layout,
     'is_skipped': isSkipped,
     'background': ?background?.toJson(),
     'presenter_notes': ?presenterNotes?.toJson(),
     'contents': [for (final o in contents) o.toJson()],
+    ...unknown,
   };
 
   @override
@@ -328,9 +317,8 @@ final class Slide {
 /// JSON: `{"id", "source_kind", "placeholder_info": {"type"}?, "is_visible",
 /// "object": CanvasObject}`.
 ///
-/// In the store a slide object and its [object] share one node, so
-/// [unknown] here is kept by JSON round trips only; the projection puts
-/// unrecognised node props on [CanvasObject.unknown].
+/// In the store a slide object and its [object] share one node; [unknown]
+/// is kept there in the `slide_object_ext` register.
 final class SlideObject {
   SlideObject({
     required this.id,
@@ -342,29 +330,19 @@ final class SlideObject {
   }) : unknown = Map.unmodifiable(unknown);
 
   factory SlideObject.fromJson(Object? json) {
-    final m = asMap(json, 'slide object');
-    const what = 'slide object';
+    final r = PropReader(asMap(json, 'slide object'), 'slide object');
     return SlideObject(
-      id: asString(field(m, 'id', what), 'id'),
-      sourceKind:
-          optional(m, 'source_kind', sourceKindFromJson) ?? SourceKind.user,
-      placeholderType: optional(
-        m,
+      id: r.need('id', parseString),
+      sourceKind: r.read('source_kind', sourceKindFromJson) ?? SourceKind.user,
+      placeholderType: r.read(
         'placeholder_info',
         (v) => PlaceholderType.fromJson(
           field(asMap(v, 'placeholder_info'), 'type', 'placeholder_info'),
         ),
       ),
-      isVisible:
-          optional(m, 'is_visible', (v) => asBool(v, 'is_visible')) ?? true,
-      object: CanvasObject.fromJson(field(m, 'object', what)),
-      unknown: unknownOf(m, const {
-        'id',
-        'source_kind',
-        'placeholder_info',
-        'is_visible',
-        'object',
-      }),
+      isVisible: r.read('is_visible', parseBool) ?? true,
+      object: r.need('object', CanvasObject.fromJson),
+      unknown: r.unknown,
     );
   }
 
@@ -376,13 +354,13 @@ final class SlideObject {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'id': id,
     'source_kind': sourceKind.name,
     if (placeholderType case final type?)
       'placeholder_info': {'type': type.jsonName},
     'is_visible': isVisible,
     'object': object.toJson(),
+    ...unknown,
   };
 
   @override
@@ -418,79 +396,79 @@ sealed class CanvasObject {
 
   factory CanvasObject.fromJson(Object? json) {
     final (variant, value) = oneKeyUnion(json, 'canvas object');
-    final m = asMap(value, variant);
-    final geometry = Geometry.fromJson(field(m, 'geometry', variant));
-    final opacity =
-        optional(m, 'opacity', (v) => asDouble(v, 'opacity')) ?? 1.0;
-    final locked = optional(m, 'locked', (v) => asBool(v, 'locked')) ?? false;
-    Map<String, Object?> rest(Set<String> keys) =>
-        unknownOf(m, {'geometry', 'opacity', 'locked', ...keys});
-    return switch (variant) {
-      'textbox' => Textbox(
-        geometry: geometry,
-        opacity: opacity,
-        locked: locked,
-        text: Text.fromJson(field(m, 'text', variant)),
-        fill: optional(m, 'fill', Fill.fromJson),
-        stroke: optional(m, 'stroke', Stroke.fromJson),
-        unknown: rest(const {'text', 'fill', 'stroke'}),
-      ),
-      'shape' => ShapeObject(
-        geometry: geometry,
-        opacity: opacity,
-        locked: locked,
-        path: ShapePath.fromJson(field(m, 'path', variant)),
-        fill: optional(m, 'fill', Fill.fromJson),
-        stroke: optional(m, 'stroke', Stroke.fromJson),
-        shadow: optional(m, 'shadow', Shadow.fromJson),
-        text: optional(m, 'text', Text.fromJson),
-        presetIdentifier: optional(
-          m,
-          'preset_identifier',
-          (v) => asString(v, 'preset_identifier'),
-        ),
-        unknown: rest(const {
-          'path',
-          'fill',
-          'stroke',
-          'shadow',
-          'text',
-          'preset_identifier',
-        }),
-      ),
-      'image' => ImageObject(
-        geometry: geometry,
-        opacity: opacity,
-        locked: locked,
-        resource: Resource.fromJson(field(m, 'resource', variant)),
-        mask: optional(m, 'mask', ShapePath.fromJson),
-        stroke: optional(m, 'stroke', Stroke.fromJson),
-        shadow: optional(m, 'shadow', Shadow.fromJson),
-        description: optional(
-          m,
-          'description',
-          (v) => asString(v, 'description'),
-        ),
-        unknown: rest(const {
-          'resource',
-          'mask',
-          'stroke',
-          'shadow',
-          'description',
-        }),
-      ),
-      'group' => Group(
-        geometry: geometry,
-        opacity: opacity,
-        locked: locked,
-        children: [
-          for (final c in asList(field(m, 'children', variant), 'children'))
-            SlideObject.fromJson(c),
-        ],
-        unknown: rest(const {'children'}),
-      ),
-      _ => badShape('canvas object variant', variant),
-    };
+    final r = PropReader(asMap(value, variant), variant);
+    final geometry =
+        r.read('geometry', Geometry.fromJson) ??
+        Geometry(position: (x: 0, y: 0), size: (width: 0, height: 0));
+    final opacity = r.read('opacity', parseDouble) ?? 1.0;
+    final locked = r.read('locked', parseBool) ?? false;
+    switch (variant) {
+      case 'textbox':
+        final text = r.read('text', Text.fromJson) ?? Text(const []);
+        final fill = r.read('fill', Fill.fromJson);
+        final stroke = r.read('stroke', Stroke.fromJson);
+        return Textbox(
+          geometry: geometry,
+          opacity: opacity,
+          locked: locked,
+          text: text,
+          fill: fill,
+          stroke: stroke,
+          unknown: r.unknown,
+        );
+      case 'shape':
+        final path =
+            r.read('path', ShapePath.fromJson) ??
+            ShapePath('rectangle', const {});
+        final fill = r.read('fill', Fill.fromJson);
+        final stroke = r.read('stroke', Stroke.fromJson);
+        final shadow = r.read('shadow', Shadow.fromJson);
+        final text = r.read('text', Text.fromJson);
+        final presetIdentifier = r.read('preset_identifier', parseString);
+        return ShapeObject(
+          geometry: geometry,
+          opacity: opacity,
+          locked: locked,
+          path: path,
+          fill: fill,
+          stroke: stroke,
+          shadow: shadow,
+          text: text,
+          presetIdentifier: presetIdentifier,
+          unknown: r.unknown,
+        );
+      case 'image':
+        // shortcut: an image without a resource gets an empty identifier;
+        // revisit if the UI needs a distinct "missing" state.
+        final resource =
+            r.read('resource', Resource.fromJson) ?? Resource.indirect('');
+        final mask = r.read('mask', ShapePath.fromJson);
+        final stroke = r.read('stroke', Stroke.fromJson);
+        final shadow = r.read('shadow', Shadow.fromJson);
+        final description = r.read('description', parseString);
+        return ImageObject(
+          geometry: geometry,
+          opacity: opacity,
+          locked: locked,
+          resource: resource,
+          mask: mask,
+          stroke: stroke,
+          shadow: shadow,
+          description: description,
+          unknown: r.unknown,
+        );
+      case 'group':
+        final children = r.need('children', _objectList);
+        return Group(
+          geometry: geometry,
+          opacity: opacity,
+          locked: locked,
+          children: children,
+          unknown: r.unknown,
+        );
+      default:
+        badShape('canvas object variant textbox|shape|image|group', variant);
+    }
   }
 
   final Geometry geometry;
@@ -508,11 +486,11 @@ sealed class CanvasObject {
 
   Map<String, Object?> toJson() => {
     variant: {
-      ...unknown,
       'geometry': geometry.toJson(),
       'opacity': opacity,
       'locked': locked,
       ...variantJson(),
+      ...unknown,
     },
   };
 

@@ -182,8 +182,16 @@ Presentation fullPresentation() {
         ),
         SlideObject(
           id: 'slide-1-shape',
+          unknown: const {
+            'build_in': {'effect': 'fade'},
+          },
           object: ShapeObject(
-            geometry: geo(400, 400, -30),
+            geometry: Geometry(
+              position: (x: 400, y: 400),
+              size: (width: 200, height: 100),
+              rotation: -30,
+              unknown: const {'flip_horizontal': true},
+            ),
             opacity: 0.5,
             locked: true,
             path: ShapePath('rounded_rectangle', const {'corner_radius': 8}),
@@ -250,8 +258,8 @@ Presentation fullPresentation() {
     Slide(id: 'slide-3', layout: 'Blank', contents: const []),
   ];
 
+  // The id is always kPresentationId (Presentation.id).
   return Presentation(
-    id: kPresentationId,
     slideSize: (width: 1024, height: 768),
     themeName: 'Gradient',
     stylesheet: const {

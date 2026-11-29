@@ -48,6 +48,8 @@ final class TxBuilder {
   /// current live children (null appends). [props] become initial
   /// properties. [id] fixes the new node's id (used when seeding a model
   /// whose ids must be kept); by default a fresh [newObjectId] is used.
+  /// Throws [ArgumentError] if a node with [id] already exists in the store
+  /// (live or deleted) or was created earlier in this transaction.
   ObjectId create(
     String type, {
     ObjectId? id,
@@ -58,6 +60,9 @@ final class TxBuilder {
   }) {
     if ((parent == null) != (list == null)) {
       throw ArgumentError('parent and list must be given together');
+    }
+    if (id != null && (_store.node(id) != null || _created.containsKey(id))) {
+      throw ArgumentError.value(id, 'id', 'a node with this id already exists');
     }
     id ??= newObjectId();
     _ops.add(CreateNode(_clock.tick(), id, type));

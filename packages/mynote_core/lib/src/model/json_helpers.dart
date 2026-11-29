@@ -78,3 +78,53 @@ int unknownHash(Map<String, Object?> unknown) => deepEquality.hash(unknown);
 
 bool sameUnknown(Map<String, Object?> a, Map<String, Object?> b) =>
     deepEquality.equals(a, b);
+
+/// Reads the properties of one JSON object (or one store node), tracking
+/// which keys were consumed so the rest become `unknown`.
+///
+/// [read] is lenient: a missing or null value gives null, and a malformed
+/// value also gives null but stays unconsumed, so it lands in [unknown] under
+/// its own key and is written back unchanged. [need] is strict and throws
+/// [FormatException] for structural errors.
+final class PropReader {
+  PropReader(this.json, this.what);
+
+  final Map<String, Object?> json;
+  final String what;
+  final _consumed = <String>{};
+
+  T? read<T>(String key, T Function(Object?) parse) {
+    final v = json[key];
+    if (v == null) {
+      _consumed.add(key);
+      return null;
+    }
+    try {
+      final parsed = parse(v);
+      _consumed.add(key);
+      return parsed;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  T need<T>(String key, T Function(Object?) parse) {
+    _consumed.add(key);
+    return parse(field(json, key, what));
+  }
+
+  /// Marks [key] consumed without reading it.
+  void skip(String key) => _consumed.add(key);
+
+  /// Entries not consumed. Call after every [read]/[need].
+  Map<String, Object?> get unknown => {
+    for (final MapEntry(:key, :value) in json.entries)
+      if (!_consumed.contains(key)) key: value,
+  };
+}
+
+String parseString(Object? v) => asString(v, 'string');
+bool parseBool(Object? v) => asBool(v, 'bool');
+double parseDouble(Object? v) => asDouble(v, 'number');
+int parseInt(Object? v) => asInt(v, 'integer');
+Map<String, Object?> parseMap(Object? v) => asMap(v, 'object');

@@ -1,3 +1,12 @@
+// JSON conventions for every model class:
+// - `toJson()` writes `unknown` last, so a raw value kept in `unknown` under
+//   a known key (because it could not be parsed) wins over the field's
+//   default and is written back unchanged.
+// - `fromJson` throws [FormatException] only for values it cannot represent
+//   at all (a missing required subfield, an unrecognised union variant, a
+//   non-sRGB colour). The class holding that value as a property catches it
+//   and keeps the raw value in its own `unknown` under the property's key.
+
 import 'json_helpers.dart';
 
 /// A point or offset in points (origin top-left, Y down).
@@ -32,6 +41,8 @@ Size2 size2FromJson(Object? json) {
 /// An sRGB colour; every channel is 0–1.
 ///
 /// JSON: `{"rgba": {"color_space": "srgb", "red", "green", "blue", "alpha"}}`.
+/// Another colour space is a [FormatException], so the owner of the colour
+/// keeps it raw rather than misreading its channels as sRGB.
 final class Color {
   Color(
     this.red,
@@ -44,31 +55,29 @@ final class Color {
   factory Color.fromJson(Object? json) {
     final (variant, value) = oneKeyUnion(json, 'color');
     if (variant != 'rgba') badShape('an "rgba" color', json);
-    final m = asMap(value, 'rgba');
-    final space = field(m, 'color_space', 'rgba');
+    final r = PropReader(asMap(value, 'rgba'), 'rgba');
+    final space = r.need('color_space', (v) => v);
     if (space != 'srgb') badShape('color_space "srgb"', space);
     return Color(
-      asDouble(field(m, 'red', 'rgba'), 'red'),
-      asDouble(field(m, 'green', 'rgba'), 'green'),
-      asDouble(field(m, 'blue', 'rgba'), 'blue'),
-      asDouble(field(m, 'alpha', 'rgba'), 'alpha'),
-      unknown: unknownOf(m, _keys),
+      r.need('red', parseDouble),
+      r.need('green', parseDouble),
+      r.need('blue', parseDouble),
+      r.need('alpha', parseDouble),
+      unknown: r.unknown,
     );
   }
-
-  static const _keys = {'color_space', 'red', 'green', 'blue', 'alpha'};
 
   final double red, green, blue, alpha;
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
     'rgba': {
-      ...unknown,
       'color_space': 'srgb',
       'red': red,
       'green': green,
       'blue': blue,
       'alpha': alpha,
+      ...unknown,
     },
   };
 
@@ -104,15 +113,15 @@ sealed class Resource {
 
   factory Resource.fromJson(Object? json) {
     final (variant, value) = oneKeyUnion(json, 'resource');
-    final m = asMap(value, variant);
+    final r = PropReader(asMap(value, variant), variant);
     return switch (variant) {
       'indirect' => IndirectResource(
-        asString(field(m, 'identifier', variant), 'identifier'),
-        unknown: unknownOf(m, const {'identifier'}),
+        r.need('identifier', parseString),
+        unknown: r.unknown,
       ),
       'base64' => Base64Resource(
-        asString(field(m, 'data', variant), 'data'),
-        unknown: unknownOf(m, const {'data'}),
+        r.need('data', parseString),
+        unknown: r.unknown,
       ),
       _ => badShape('resource variant indirect|base64', variant),
     };
@@ -134,7 +143,7 @@ final class IndirectResource extends Resource {
 
   @override
   Map<String, Object?> toJson() => {
-    'indirect': {...unknown, 'identifier': identifier},
+    'indirect': {'identifier': identifier, ...unknown},
   };
 
   @override
@@ -160,7 +169,7 @@ final class Base64Resource extends Resource {
 
   @override
   Map<String, Object?> toJson() => {
-    'base64': {...unknown, 'data': data},
+    'base64': {'data': data, ...unknown},
   };
 
   @override
@@ -177,7 +186,8 @@ final class Base64Resource extends Resource {
 }
 
 /// How an area is painted. JSON is a one-key union: `color`, `gradient` or
-/// `image`.
+/// `image`. An unrecognised variant is a [FormatException]; the owner keeps
+/// it raw.
 sealed class Fill {
   const Fill();
 
@@ -187,20 +197,20 @@ sealed class Fill {
       case 'color':
         return ColorFill(Color.fromJson(value));
       case 'gradient':
-        final m = asMap(value, 'gradient');
+        final r = PropReader(asMap(value, 'gradient'), 'gradient');
         return GradientFill(
-          [
-            for (final s in asList(field(m, 'stops', 'gradient'), 'stops'))
-              _stopFromJson(s),
-          ],
-          asDouble(field(m, 'angle', 'gradient'), 'angle'),
-          unknown: unknownOf(m, const {'stops', 'angle'}),
+          r.need(
+            'stops',
+            (v) => [for (final s in asList(v, 'stops')) _stopFromJson(s)],
+          ),
+          r.need('angle', parseDouble),
+          unknown: r.unknown,
         );
       case 'image':
-        final m = asMap(value, 'image');
+        final r = PropReader(asMap(value, 'image'), 'image');
         return ImageFill(
-          Resource.fromJson(field(m, 'resource', 'image')),
-          unknown: unknownOf(m, const {'resource'}),
+          r.need('resource', Resource.fromJson),
+          unknown: r.unknown,
         );
       default:
         badShape('fill variant color|gradient|image', variant);
@@ -220,13 +230,14 @@ sealed class Fill {
   );
 }
 
-/// JSON: `{"color": <Color>}`. The colour's own `unknown` holds extras.
+/// JSON: `{"color": <Color>}`.
 final class ColorFill extends Fill {
   const ColorFill(this.color);
 
   final Color color;
 
-  /// Always empty: unknown keys live on [color].
+  /// Always empty: `{"color": …}` has no level of its own, so unknown keys
+  /// live on [color].
   @override
   Map<String, Object?> get unknown => const {};
 
@@ -262,12 +273,12 @@ final class GradientFill extends Fill {
   @override
   Map<String, Object?> toJson() => {
     'gradient': {
-      ...unknown,
       'stops': [
         for (final (fraction, color) in stops)
           {'fraction': fraction, 'color': color.toJson()},
       ],
       'angle': angle,
+      ...unknown,
     },
   };
 
@@ -297,7 +308,7 @@ final class ImageFill extends Fill {
 
   @override
   Map<String, Object?> toJson() => {
-    'image': {...unknown, 'resource': resource.toJson()},
+    'image': {'resource': resource.toJson(), ...unknown},
   };
 
   @override
@@ -317,7 +328,8 @@ enum StrokePattern { solid, dash, dot }
 
 /// An outline, or the explicit "no stroke" ([Stroke.empty]).
 ///
-/// JSON: `{"color", "width", "pattern"}` or the string `"empty"`.
+/// JSON: `{"color", "width", "pattern"}` or the string `"empty"`. A missing
+/// `pattern` reads as solid; an unrecognised one is kept in [unknown].
 final class Stroke {
   Stroke({
     required Color this.color,
@@ -336,17 +348,22 @@ final class Stroke {
 
   factory Stroke.fromJson(Object? json) {
     if (json == 'empty') return Stroke.empty();
-    final m = asMap(json, 'stroke or "empty"');
+    final r = PropReader(asMap(json, 'stroke or "empty"'), 'stroke');
     return Stroke(
-      color: Color.fromJson(field(m, 'color', 'stroke')),
-      width: asDouble(field(m, 'width', 'stroke'), 'width'),
-      pattern: enumByName(
-        StrokePattern.values,
-        (e) => e.name,
-        field(m, 'pattern', 'stroke'),
-        'stroke pattern',
-      ),
-      unknown: unknownOf(m, const {'color', 'width', 'pattern'}),
+      color: r.need('color', Color.fromJson),
+      width: r.need('width', parseDouble),
+      pattern:
+          r.read(
+            'pattern',
+            (v) => enumByName(
+              StrokePattern.values,
+              (e) => e.name,
+              v,
+              'stroke pattern',
+            ),
+          ) ??
+          StrokePattern.solid,
+      unknown: r.unknown,
     );
   }
 
@@ -360,10 +377,10 @@ final class Stroke {
   Object toJson() => isEmpty
       ? 'empty'
       : {
-          ...unknown,
           'color': color!.toJson(),
           'width': width,
           'pattern': pattern.name,
+          ...unknown,
         };
 
   @override
@@ -411,18 +428,16 @@ final class Shadow {
     if (json == 'none') return Shadow.none();
     final (variant, value) = oneKeyUnion(json, 'shadow or "none"');
     if (variant != 'dropShadow') badShape('a "dropShadow"', json);
-    final m = asMap(value, 'dropShadow');
+    final r = PropReader(asMap(value, 'dropShadow'), 'dropShadow');
     return Shadow(
-      offset: asDouble(field(m, 'offset', 'dropShadow'), 'offset'),
-      blur: asDouble(field(m, 'blur', 'dropShadow'), 'blur'),
-      opacity: asDouble(field(m, 'opacity', 'dropShadow'), 'opacity'),
-      angle: asDouble(field(m, 'angle', 'dropShadow'), 'angle'),
-      color: Color.fromJson(field(m, 'color', 'dropShadow')),
-      unknown: unknownOf(m, _keys),
+      offset: r.need('offset', parseDouble),
+      blur: r.need('blur', parseDouble),
+      opacity: r.need('opacity', parseDouble),
+      angle: r.need('angle', parseDouble),
+      color: r.need('color', Color.fromJson),
+      unknown: r.unknown,
     );
   }
-
-  static const _keys = {'offset', 'blur', 'opacity', 'angle', 'color'};
 
   final double offset, blur, opacity, angle;
 
@@ -435,12 +450,12 @@ final class Shadow {
       ? 'none'
       : {
           'dropShadow': {
-            ...unknown,
             'offset': offset,
             'blur': blur,
             'opacity': opacity,
             'angle': angle,
             'color': color!.toJson(),
+            ...unknown,
           },
         };
 
@@ -474,8 +489,8 @@ final class Shadow {
 /// centre) of a canvas object.
 ///
 /// JSON: `{"position": {"x", "y"}, "size": {"width", "height"}, "rotation"}`.
-/// In the store these are three separate registers, so [unknown] is kept by
-/// JSON round trips only.
+/// In the store these are three registers, with [unknown] in a fourth
+/// (`geometry_ext`).
 final class Geometry {
   Geometry({
     required this.position,
@@ -485,12 +500,12 @@ final class Geometry {
   }) : unknown = Map.unmodifiable(unknown);
 
   factory Geometry.fromJson(Object? json) {
-    final m = asMap(json, 'geometry');
+    final r = PropReader(asMap(json, 'geometry'), 'geometry');
     return Geometry(
-      position: vec2FromJson(field(m, 'position', 'geometry')),
-      size: size2FromJson(field(m, 'size', 'geometry')),
-      rotation: optional(m, 'rotation', (v) => asDouble(v, 'rotation')) ?? 0,
-      unknown: unknownOf(m, const {'position', 'size', 'rotation'}),
+      position: r.need('position', vec2FromJson),
+      size: r.need('size', size2FromJson),
+      rotation: r.read('rotation', parseDouble) ?? 0,
+      unknown: r.unknown,
     );
   }
 
@@ -500,10 +515,10 @@ final class Geometry {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'position': vec2ToJson(position),
     'size': size2ToJson(size),
     'rotation': rotation,
+    ...unknown,
   };
 
   @override
@@ -534,11 +549,10 @@ final class ParagraphProperties {
   }) : unknown = Map.unmodifiable(unknown);
 
   factory ParagraphProperties.fromJson(Object? json) {
-    final m = asMap(json, 'paragraph properties');
+    final r = PropReader(asMap(json, 'paragraph properties'), 'paragraph');
     return ParagraphProperties(
       alignment:
-          optional(
-            m,
+          r.read(
             'alignment',
             (v) => enumByName(
               ParagraphAlignment.values,
@@ -548,9 +562,9 @@ final class ParagraphProperties {
             ),
           ) ??
           ParagraphAlignment.left,
-      listLevel: optional(m, 'list_level', (v) => asInt(v, 'list_level')) ?? 0,
-      styleName: optional(m, 'style_name', (v) => asString(v, 'style_name')),
-      unknown: unknownOf(m, const {'alignment', 'list_level', 'style_name'}),
+      listLevel: r.read('list_level', parseInt) ?? 0,
+      styleName: r.read('style_name', parseString),
+      unknown: r.unknown,
     );
   }
 
@@ -562,10 +576,10 @@ final class ParagraphProperties {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'alignment': alignment.name,
     'list_level': listLevel,
     'style_name': ?styleName,
+    ...unknown,
   };
 
   @override
@@ -599,28 +613,18 @@ final class CharacterProperties {
   }) : unknown = Map.unmodifiable(unknown);
 
   factory CharacterProperties.fromJson(Object? json) {
-    final m = asMap(json, 'character properties');
+    final r = PropReader(asMap(json, 'character properties'), 'character');
     return CharacterProperties(
-      fontName: optional(m, 'font_name', (v) => asString(v, 'font_name')),
-      fontSize: optional(m, 'font_size', (v) => asDouble(v, 'font_size')),
-      bold: optional(m, 'bold', (v) => asBool(v, 'bold')),
-      italic: optional(m, 'italic', (v) => asBool(v, 'italic')),
-      underline: optional(m, 'underline', (v) => asBool(v, 'underline')),
-      color: optional(m, 'color', Color.fromJson),
-      styleName: optional(m, 'style_name', (v) => asString(v, 'style_name')),
-      unknown: unknownOf(m, _keys),
+      fontName: r.read('font_name', parseString),
+      fontSize: r.read('font_size', parseDouble),
+      bold: r.read('bold', parseBool),
+      italic: r.read('italic', parseBool),
+      underline: r.read('underline', parseBool),
+      color: r.read('color', Color.fromJson),
+      styleName: r.read('style_name', parseString),
+      unknown: r.unknown,
     );
   }
-
-  static const _keys = {
-    'font_name',
-    'font_size',
-    'bold',
-    'italic',
-    'underline',
-    'color',
-    'style_name',
-  };
 
   final String? fontName;
 
@@ -632,7 +636,6 @@ final class CharacterProperties {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'font_name': ?fontName,
     'font_size': ?fontSize,
     'bold': ?bold,
@@ -640,6 +643,7 @@ final class CharacterProperties {
     'underline': ?underline,
     'color': ?color?.toJson(),
     'style_name': ?styleName,
+    ...unknown,
   };
 
   @override
@@ -675,11 +679,12 @@ final class TextRun {
     : unknown = Map.unmodifiable(unknown);
 
   factory TextRun.fromJson(Object? json) {
-    final m = asMap(json, 'text run');
+    final r = PropReader(asMap(json, 'text run'), 'text run');
     return TextRun(
-      asString(field(m, 'text', 'text run'), 'text'),
-      CharacterProperties.fromJson(field(m, 'properties', 'text run')),
-      unknown: unknownOf(m, const {'text', 'properties'}),
+      r.need('text', parseString),
+      r.read('properties', CharacterProperties.fromJson) ??
+          CharacterProperties(),
+      unknown: r.unknown,
     );
   }
 
@@ -688,9 +693,9 @@ final class TextRun {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'text': text,
     'properties': properties.toJson(),
+    ...unknown,
   };
 
   @override
@@ -714,14 +719,15 @@ final class Paragraph {
        unknown = Map.unmodifiable(unknown);
 
   factory Paragraph.fromJson(Object? json) {
-    final m = asMap(json, 'paragraph');
+    final r = PropReader(asMap(json, 'paragraph'), 'paragraph');
     return Paragraph(
-      ParagraphProperties.fromJson(field(m, 'properties', 'paragraph')),
-      [
-        for (final r in asList(field(m, 'runs', 'paragraph'), 'runs'))
-          TextRun.fromJson(r),
-      ],
-      unknown: unknownOf(m, const {'properties', 'runs'}),
+      r.read('properties', ParagraphProperties.fromJson) ??
+          ParagraphProperties(),
+      r.need(
+        'runs',
+        (v) => [for (final x in asList(v, 'runs')) TextRun.fromJson(x)],
+      ),
+      unknown: r.unknown,
     );
   }
 
@@ -730,9 +736,9 @@ final class Paragraph {
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'properties': properties.toJson(),
     'runs': [for (final r in runs) r.toJson()],
+    ...unknown,
   };
 
   @override
@@ -754,19 +760,22 @@ final class Text {
       unknown = Map.unmodifiable(unknown);
 
   factory Text.fromJson(Object? json) {
-    final m = asMap(json, 'text');
-    return Text([
-      for (final p in asList(field(m, 'paragraphs', 'text'), 'paragraphs'))
-        Paragraph.fromJson(p),
-    ], unknown: unknownOf(m, const {'paragraphs'}));
+    final r = PropReader(asMap(json, 'text'), 'text');
+    return Text(
+      r.need(
+        'paragraphs',
+        (v) => [for (final p in asList(v, 'paragraphs')) Paragraph.fromJson(p)],
+      ),
+      unknown: r.unknown,
+    );
   }
 
   final List<Paragraph> paragraphs;
   final Map<String, Object?> unknown;
 
   Map<String, Object?> toJson() => {
-    ...unknown,
     'paragraphs': [for (final p in paragraphs) p.toJson()],
+    ...unknown,
   };
 
   @override

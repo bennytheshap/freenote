@@ -1,5 +1,7 @@
 /// Store layout of a presentation: node types, list names and prop keys.
 ///
+/// Every model object's `unknown` is written back as props of its node; a
+/// raw value under a known key there wins over the field's default.
 /// Nested values (fill, stroke, shadow, text, path, resource, …) are stored
 /// as single registers holding the value class's `toJson()` shape.
 library;
@@ -61,6 +63,15 @@ abstract final class Prop {
   static const rotation = 'rotation';
   static const opacity = 'opacity';
   static const locked = 'locked';
+
+  /// Map: [Geometry.unknown] (geometry itself is split into [position],
+  /// [size] and [rotation]). Written only when non-empty.
+  static const geometryExt = 'geometry_ext';
+
+  /// Map: `SlideObject.unknown` (a slide object shares its node with its
+  /// canvas object, whose unknown props are the node's other props).
+  /// Written only when non-empty.
+  static const slideObjectExt = 'slide_object_ext';
 
   // Textbox, shape and image.
   static const text = 'text';

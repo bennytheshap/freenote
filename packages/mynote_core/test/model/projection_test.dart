@@ -192,10 +192,13 @@ void main() {
 
   test('malformed known props are kept in .unknown instead of throwing', () {
     final editor = newEditor();
-    late ObjectId shape;
     editor.transact('Build', (tx) {
       final slide = addDeckWithSlide(tx);
-      shape = tx.create(NodeType.shape, parent: slide, list: ListName.contents);
+      final shape = tx.create(
+        NodeType.shape,
+        parent: slide,
+        list: ListName.contents,
+      );
       tx.set(shape, Prop.fill, 'not a fill');
       tx.set(shape, Prop.opacity, 0.25);
       tx.set(shape, Prop.stroke, null);
@@ -208,7 +211,75 @@ void main() {
     expect(object.opacity, 0.25);
     expect(object.path, ShapePath('rectangle', const {}));
     expect(object.unknown, {Prop.fill: 'not a fill'});
-    expect(shape, isNotEmpty);
+  });
+
+  test('malformed defaulted props survive seed then project', () {
+    final editor = newEditor();
+    late ObjectId textbox;
+    editor.transact('Build', (tx) {
+      final slide = addDeckWithSlide(tx);
+      textbox = tx.create(
+        NodeType.textbox,
+        parent: slide,
+        list: ListName.contents,
+        props: {
+          Prop.opacity: 'x',
+          Prop.text: 5,
+          Prop.isVisible: 'yes',
+          Prop.position: [1, 2],
+        },
+      );
+      tx.set(slide, Prop.isSkipped, 'maybe');
+      tx.set(kPresentationId, Prop.slideSize, 'huge');
+    });
+    final projected = projectPresentation(editor.store);
+    final slideObject = projected.slides.single.contents.single;
+    final object = slideObject.object as Textbox;
+    // Fields take their defaults; the raw values stay under their own keys.
+    expect(object.opacity, 1.0);
+    expect(object.text, Text(const []));
+    expect(slideObject.isVisible, isTrue);
+    expect(object.unknown, {
+      Prop.opacity: 'x',
+      Prop.text: 5,
+      Prop.isVisible: 'yes',
+      Prop.position: [1, 2],
+    });
+
+    final copy = newEditor();
+    copy.transact('Import', (tx) => seedPresentation(tx, projected));
+    final node = copy.store.node(textbox)!;
+    expect(node.props[Prop.opacity], 'x');
+    expect(node.props[Prop.text], 5);
+    expect(node.props[Prop.isVisible], 'yes');
+    expect(node.props[Prop.position], [1, 2]);
+    expect(
+      copy.store.valueOf(projected.slides.single.id, Prop.isSkipped),
+      'maybe',
+    );
+    expect(copy.store.valueOf(kPresentationId, Prop.slideSize), 'huge');
+    expect(projectPresentation(copy.store), projected);
+  });
+
+  test('geometry_ext and slide_object_ext project onto the right objects', () {
+    final editor = newEditor();
+    editor.transact('Build', (tx) {
+      final slide = addDeckWithSlide(tx);
+      tx.create(
+        NodeType.group,
+        parent: slide,
+        list: ListName.contents,
+        props: {
+          Prop.geometryExt: {'flip': true},
+          Prop.slideObjectExt: {'build': 'fade'},
+          'other': 1,
+        },
+      );
+    });
+    final o = projectPresentation(editor.store).slides.single.contents.single;
+    expect(o.unknown, {'build': 'fade'});
+    expect(o.object.geometry.unknown, {'flip': true});
+    expect(o.object.unknown, {'other': 1});
   });
 
   test('nodes of unknown type in a list are skipped', () {

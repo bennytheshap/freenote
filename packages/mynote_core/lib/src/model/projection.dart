@@ -10,18 +10,20 @@ import 'values.dart';
 /// presentation).
 ///
 /// Absent props take their documented defaults. Props the projection does
-/// not recognise, and recognised props whose value is malformed, go into the
-/// owning model object's `unknown`, so seeding the result writes them back.
+/// not recognise, and recognised props whose value is malformed (kept raw
+/// under their own key, the field taking its default), go into the owning
+/// model object's `unknown`, so seeding the result writes them back.
+/// `geometry_ext` and `slide_object_ext` become [Geometry.unknown] and
+/// [SlideObject.unknown].
 /// Deleted nodes and nodes of unknown type are skipped.
 Presentation projectPresentation(DocStore store) {
   final node = store.node(kPresentationId);
   if (node == null) return Presentation();
-  final r = _Props(node.props);
+  final r = PropReader(node.props, node.type);
   final slideSize = r.read(Prop.slideSize, size2FromJson) ?? kDefaultSlideSize;
-  final themeName = r.read(Prop.themeName, _string) ?? kDefaultThemeName;
-  final stylesheet = r.read(Prop.stylesheet, _map) ?? const {};
+  final themeName = r.read(Prop.themeName, parseString) ?? kDefaultThemeName;
+  final stylesheet = r.read(Prop.stylesheet, parseMap) ?? const {};
   return Presentation(
-    id: kPresentationId,
     slideSize: slideSize,
     themeName: themeName,
     stylesheet: stylesheet,
@@ -40,8 +42,8 @@ Presentation projectPresentation(DocStore store) {
 }
 
 SlideLayout _layout(DocStore store, NodeView node) {
-  final r = _Props(node.props);
-  final name = r.read(Prop.name, _string) ?? '';
+  final r = PropReader(node.props, node.type);
+  final name = r.read(Prop.name, parseString) ?? '';
   final background = r.read(Prop.background, Fill.fromJson);
   return SlideLayout(
     id: node.id,
@@ -53,9 +55,9 @@ SlideLayout _layout(DocStore store, NodeView node) {
 }
 
 Slide _slide(DocStore store, NodeView node) {
-  final r = _Props(node.props);
-  final layout = r.read(Prop.layout, _string);
-  final isSkipped = r.read(Prop.isSkipped, _bool) ?? false;
+  final r = PropReader(node.props, node.type);
+  final layout = r.read(Prop.layout, parseString);
+  final isSkipped = r.read(Prop.isSkipped, parseBool) ?? false;
   final background = r.read(Prop.background, Fill.fromJson);
   final notes = r.read(Prop.presenterNotes, Text.fromJson);
   return Slide(
@@ -75,21 +77,23 @@ List<SlideObject> _objects(DocStore store, ObjectId parent, String list) => [
 ];
 
 SlideObject? _object(DocStore store, NodeView node) {
-  final r = _Props(node.props);
+  final r = PropReader(node.props, node.type);
   final sourceKind =
       r.read(Prop.sourceKind, sourceKindFromJson) ?? SourceKind.user;
   final placeholderType = r.read(
     Prop.placeholderType,
     PlaceholderType.fromJson,
   );
-  final isVisible = r.read(Prop.isVisible, _bool) ?? true;
+  final isVisible = r.read(Prop.isVisible, parseBool) ?? true;
+  final slideObjectExt = r.read(Prop.slideObjectExt, parseMap) ?? const {};
   final geometry = Geometry(
     position: r.read(Prop.position, vec2FromJson) ?? (x: 0, y: 0),
     size: r.read(Prop.size, size2FromJson) ?? (width: 0, height: 0),
-    rotation: r.read(Prop.rotation, _double) ?? 0,
+    rotation: r.read(Prop.rotation, parseDouble) ?? 0,
+    unknown: r.read(Prop.geometryExt, parseMap) ?? const {},
   );
-  final opacity = r.read(Prop.opacity, _double) ?? 1;
-  final locked = r.read(Prop.locked, _bool) ?? false;
+  final opacity = r.read(Prop.opacity, parseDouble) ?? 1;
+  final locked = r.read(Prop.locked, parseBool) ?? false;
 
   final CanvasObject object;
   switch (node.type) {
@@ -114,7 +118,7 @@ SlideObject? _object(DocStore store, NodeView node) {
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
       final shadow = r.read(Prop.shadow, Shadow.fromJson);
       final text = r.read(Prop.text, Text.fromJson);
-      final presetIdentifier = r.read(Prop.presetIdentifier, _string);
+      final presetIdentifier = r.read(Prop.presetIdentifier, parseString);
       object = ShapeObject(
         geometry: geometry,
         opacity: opacity,
@@ -135,7 +139,7 @@ SlideObject? _object(DocStore store, NodeView node) {
       final mask = r.read(Prop.mask, ShapePath.fromJson);
       final stroke = r.read(Prop.stroke, Stroke.fromJson);
       final shadow = r.read(Prop.shadow, Shadow.fromJson);
-      final description = r.read(Prop.description, _string);
+      final description = r.read(Prop.description, parseString);
       object = ImageObject(
         geometry: geometry,
         opacity: opacity,
@@ -166,41 +170,6 @@ SlideObject? _object(DocStore store, NodeView node) {
     placeholderType: placeholderType,
     isVisible: isVisible,
     object: object,
+    unknown: slideObjectExt,
   );
-}
-
-String _string(Object? v) => asString(v, 'string');
-bool _bool(Object? v) => asBool(v, 'bool');
-double _double(Object? v) => asDouble(v, 'number');
-Map<String, Object?> _map(Object? v) => asMap(v, 'object');
-
-/// Reads a node's props, tracking which were consumed.
-final class _Props {
-  _Props(this._props);
-
-  final Map<String, Object?> _props;
-  final _consumed = <String>{};
-
-  /// [parse] of prop [key]; null when absent, null, or malformed (a
-  /// malformed value stays in [unknown]).
-  T? read<T>(String key, T Function(Object?) parse) {
-    final v = _props[key];
-    if (v == null) {
-      _consumed.add(key);
-      return null;
-    }
-    try {
-      final parsed = parse(v);
-      _consumed.add(key);
-      return parsed;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  /// Props not consumed by [read]. Call after every [read].
-  Map<String, Object?> get unknown => {
-    for (final MapEntry(:key, :value) in _props.entries)
-      if (!_consumed.contains(key)) key: value,
-  };
 }

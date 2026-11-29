@@ -146,5 +146,27 @@ void main() {
     });
     expect(editor.store.node('root')!.type, 'deck');
     expect(editor.store.children('root', 'slides'), ['s1']);
+
+    // An id already in the store (live or deleted), or already created in
+    // the same transaction, is rejected and nothing is applied.
+    editor.transact('Delete', (tx) => tx.delete('s1'));
+    final before = editor.store.log.length;
+    expect(
+      () => editor.transact('Dup', (tx) => tx.create('slide', id: 'root')),
+      throwsArgumentError,
+    );
+    expect(
+      () => editor.transact('Dup', (tx) => tx.create('slide', id: 's1')),
+      throwsArgumentError,
+    );
+    expect(
+      () => editor.transact('Dup', (tx) {
+        tx.create('slide', id: 'fresh');
+        tx.create('slide', id: 'fresh');
+      }),
+      throwsArgumentError,
+    );
+    expect(editor.store.log, hasLength(before));
+    expect(editor.store.node('fresh'), isNull);
   });
 }
