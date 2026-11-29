@@ -70,6 +70,12 @@ them into.
   autosave, linked media) is designed to work under the App Sandbox
   (security-scoped bookmarks), so a Mac App Store build stays possible.
   *[Our call.]*
+- **Accessible by default.** Built-in themes and layouts meet WCAG AA contrast
+  and natural reading order; decorative layout chrome is hidden from assistive
+  technologies while non-decorative elements carry semantic (alt text)
+  descriptions — shapes automatically describe what kind of shape they are
+  (e.g. square, circle, arrow, line) with optional custom descriptions, and
+  users can add or edit alt text on images they insert. *[Owner decided.]*
 
 ## 4. Approaches considered (file format strategy)
 
@@ -141,6 +147,10 @@ What makes Keynote feel easy — Freenote must reproduce these:
 9. **Safe editing.** Autosave, deep undo/redo, and non-destructive masks and crops.
 10. **Keynote's keyboard shortcuts and menu structure**, so muscle memory carries
     over.
+11. **Accessible decks out of the box.** Built-in themes meet WCAG AA contrast,
+    non-decorative template elements and shapes carry meaningful automatic
+    semantic descriptions, and adding alt text to images and shapes is easy and
+    first-class.
 
 ## 7. Prioritized requirements
 
@@ -169,13 +179,17 @@ except the non-goals above.
 
 **Themes, layouts, styles**
 - P0.8 Slide layouts (master slides) per theme: Title, Title & Subtitle,
-  Title & Bullets, Title Only, Photo, Quote, Section, Blank, and so on.
+  Title & Bullets, Title Only, Photo, Quote, Section, Blank, and so on. Themes
+  and layouts meet WCAG AA contrast, declare elements in logical reading order,
+  exclude decorative chrome from assistive technologies, and provide semantic
+  descriptions for non-decorative template elements.
 - P0.9 Placeholders: title, body, slide number, and media placeholders that
-  accept a dragged-in image. Show/hide per slide.
+  accept a dragged-in image. Show/hide per slide. Placeholders expose semantic
+  roles and alt-text descriptions.
 - P0.10 Theme colors and fonts. Paragraph styles (Title, Body, Bullet levels)
   with apply / update-from-selection.
 - P0.11 Object style swatches (six per object type, from the theme) for text,
-  shapes, lines, and images.
+  shapes, lines, and images, each with a descriptive accessible name.
 
 **Objects**
 - P0.12 Text boxes: rich text (font, size, weight, color, alignment, spacing),
@@ -183,10 +197,14 @@ except the non-goals above.
   placeholders, text inside shapes.
 - P0.13 Shapes: a basic library (rect, rounded rect, ellipse, triangle, arrows,
   star, callouts, polygon) with editable control handles. Fill (color, gradient,
-  image), stroke, shadow, opacity.
-- P0.14 Lines and arrows with endpoint styles.
+  image), stroke, shadow, opacity. Shapes automatically describe what kind of
+  shape they are (e.g., square, rectangle, circle, arrow) for assistive
+  technologies, with an optional user-editable description.
+- P0.14 Lines and arrows with endpoint styles, with automatic semantic
+  descriptions (e.g., line, arrow line).
 - P0.15 Images: drag/drop/paste, resize/rotate, crop via mask (rectangle or
-  shape), opacity, border/shadow.
+  shape), opacity, border/shadow, and user-editable alt text (description)
+  exposed to assistive technologies.
 
 **Layout & editing**
 - P0.16 Smart guides with live measurements (§6.3).
@@ -276,8 +294,10 @@ except the non-goals above.
 
 **Platform & accessibility**
 - P1.27 Windows and Linux builds at parity with macOS.
-- P1.28 Accessibility: keyboard navigation throughout, screen-reader support
-  for authoring, image/media descriptions, tagged PDF export.
+- P1.28 Expanded accessibility: complete keyboard navigation throughout
+  authoring and presenting, live screen-reader announcements for canvas edits
+  and builds, and tagged PDF export (building on P0's semantic descriptions,
+  image/shape alt text, and accessible themes).
 
 ### P2 — The long tail
 
