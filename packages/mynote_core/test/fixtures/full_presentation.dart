@@ -87,7 +87,11 @@ Presentation fullPresentation() {
 
   final colorFill = ColorFill(red);
   final gradientFill = GradientFill(
-    [(0, red), (0.5, Color(0, 1, 0, 1)), (1, blue)],
+    [
+      GradientStop(0, red),
+      GradientStop(0.5, Color(0, 1, 0, 1)),
+      GradientStop(1, blue, unknown: const {'midpoint': 0.4}),
+    ],
     45,
     unknown: const {'kind': 'linear'},
   );

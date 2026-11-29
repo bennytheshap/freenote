@@ -225,7 +225,9 @@ sealed class Fill {
         return GradientFill(
           r.need(
             'stops',
-            (v) => [for (final s in asList(v, 'stops')) _stopFromJson(s)],
+            (v) => [
+              for (final s in asList(v, 'stops')) GradientStop.fromJson(s),
+            ],
           ),
           r.need('angle', parseDouble),
           unknown: r.unknown,
@@ -244,14 +246,6 @@ sealed class Fill {
   Map<String, Object?> get unknown;
 
   Map<String, Object?> toJson();
-}
-
-(double, Color) _stopFromJson(Object? json) {
-  final m = asMap(json, 'gradient stop');
-  return (
-    asDouble(field(m, 'fraction', 'gradient stop'), 'fraction'),
-    Color.fromJson(field(m, 'color', 'gradient stop')),
-  );
 }
 
 /// JSON: `{"color": <Color>}`.
@@ -278,18 +272,62 @@ final class ColorFill extends Fill {
   String toString() => 'ColorFill($color)';
 }
 
-/// JSON: `{"gradient": {"stops": [{"fraction", "color"}], "angle"}}`.
+/// One colour stop of a [GradientFill].
+///
+/// JSON: `{"fraction", "color"}`; other keys are kept in [unknown].
+final class GradientStop {
+  GradientStop(
+    this.fraction,
+    this.color, {
+    Map<String, Object?> unknown = const {},
+  }) : unknown = Map.unmodifiable(unknown);
+
+  factory GradientStop.fromJson(Object? json) {
+    final r = PropReader(asMap(json, 'gradient stop'), 'gradient stop');
+    return GradientStop(
+      r.need('fraction', parseDouble),
+      r.need('color', Color.fromJson),
+      unknown: r.unknown,
+    );
+  }
+
+  /// Position along the gradient, 0–1.
+  final double fraction;
+  final Color color;
+  final Map<String, Object?> unknown;
+
+  Map<String, Object?> toJson() => {
+    'fraction': fraction,
+    'color': color.toJson(),
+    ...unknown,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is GradientStop &&
+      other.fraction == fraction &&
+      other.color == color &&
+      sameUnknown(other.unknown, unknown);
+
+  @override
+  int get hashCode => Object.hash(fraction, color, unknownHash(unknown));
+
+  @override
+  String toString() => 'GradientStop($fraction, $color)';
+}
+
+/// JSON: `{"gradient": {"stops": [<GradientStop>], "angle"}}`.
 /// [angle] is in degrees, counter-clockwise.
 final class GradientFill extends Fill {
   GradientFill(
-    List<(double, Color)> stops,
+    List<GradientStop> stops,
     this.angle, {
     Map<String, Object?> unknown = const {},
   }) : stops = List.unmodifiable(stops),
        unknown = Map.unmodifiable(unknown);
 
-  /// `(fraction 0–1, colour)` pairs in order.
-  final List<(double, Color)> stops;
+  /// The colour stops, in order.
+  final List<GradientStop> stops;
   final double angle;
   @override
   final Map<String, Object?> unknown;
@@ -297,10 +335,7 @@ final class GradientFill extends Fill {
   @override
   Map<String, Object?> toJson() => {
     'gradient': {
-      'stops': [
-        for (final (fraction, color) in stops)
-          {'fraction': fraction, 'color': color.toJson()},
-      ],
+      'stops': [for (final stop in stops) stop.toJson()],
       'angle': angle,
       ...unknown,
     },

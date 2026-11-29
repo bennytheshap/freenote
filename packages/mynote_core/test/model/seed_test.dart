@@ -297,6 +297,48 @@ void main() {
     expect(jsonDecode(jsonEncode(loaded.toJson())), expected);
     expect(Presentation.fromJson(loaded.toJson()), loaded);
   });
+
+  test('gradient stop extra keys round-trip', () {
+    final red = Color(1, 0, 0, 1).toJson();
+    final gradient = {
+      'gradient': {
+        'stops': [
+          {'fraction': 0.0, 'color': red, 'midpoint': 0.4},
+          {'fraction': 1.0, 'color': red},
+        ],
+        'angle': 0.0,
+      },
+    };
+    final fill = Fill.fromJson(gradient) as GradientFill;
+    expect(fill.stops.first.unknown, {'midpoint': 0.4});
+    expect(fill.stops.first.fraction, 0.0);
+    expect(fill.stops.last.unknown, isEmpty);
+    expect(jsonDecode(jsonEncode(fill.toJson())), gradient);
+    expect(Fill.fromJson(fill.toJson()), fill);
+    expect(
+      fill,
+      isNot(
+        GradientFill([
+          GradientStop(0, Color(1, 0, 0, 1)),
+          GradientStop(1, Color(1, 0, 0, 1)),
+        ], 0),
+      ),
+    );
+
+    // And through the store.
+    final object = SlideObject.fromJson({
+      'id': 'o',
+      'object': textboxJson(fill: gradient),
+    });
+    final p = Presentation(
+      slides: [
+        Slide(id: 's', contents: [object]),
+      ],
+    );
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Import', (tx) => seedPresentation(tx, p));
+    expect(projectPresentation(editor.store), p);
+  });
 }
 
 Map<String, Object?> textboxJson({Object? fill}) => {
