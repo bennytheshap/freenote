@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:freenote_core/freenote_core.dart';
 
 import 'document_session.dart';
@@ -94,6 +95,9 @@ extension SlideCommands on DocumentSession {
     final anchor = clamped - before < rest.length
         ? rest[clamped - before]
         : null;
+    final target = [...rest]..insertAll(clamped - before, moving);
+    // A drop that leaves the order unchanged is not an edit.
+    if (listEquals(target, all)) return;
     edit(moving.length > 1 ? 'Move Slides' : 'Move Slide', (tx) {
       // Mirror the transaction's live order (movers not yet moved are still
       // in place) so each index is right at the time of its move.

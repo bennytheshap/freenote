@@ -20,6 +20,7 @@ List<ObjectId> ids(DocumentSession s) => [
 }
 
 void main() {
+  moveNoOpTests();
   test('newSlide inserts after focus with its layout and selects it', () {
     final (s, l) = deck(2);
     s.edit('L', (tx) => tx.set(l[0], Prop.layout, 'lay'));
@@ -137,5 +138,17 @@ void main() {
     s.select(SlideSelection([l[1], l[2]]));
     s.deleteSlides();
     expect(s.undo.undoLabel, 'Delete Slides');
+  });
+}
+
+void moveNoOpTests() {
+  test('moveSlides that leaves the order unchanged records nothing', () {
+    final (s, l) = deck(3);
+    final rev = s.revision;
+    s.moveSlides([l[1]], 1);
+    s.moveSlides([l[1]], 2);
+    s.moveSlides([l[0], l[1]], 0);
+    expect(ids(s), l);
+    expect(s.revision, rev);
   });
 }
