@@ -84,6 +84,9 @@ class FreenoteToolBar extends ToolBar {
             ? () => cmds.run(CommandId.newSlide)
             : null,
       ),
+      _textButton(cmds),
+      _shapeButton(app),
+      _imageButton(cmds),
       const ToolBarSpacer(spacerUnits: 1),
       CustomToolbarItem(
         inToolbarBuilder: (_) => _ModeToggle(
@@ -105,6 +108,67 @@ class FreenoteToolBar extends ToolBar {
       ),
     ];
   }
+
+  // One small method per insert button (label, icon, enabled, action), so
+  // the toolbar entries can later be shared with the menus mechanically.
+
+  static ToolbarItem _textButton(FreenoteCommands cmds) => ToolBarIconButton(
+    label: 'Text',
+    icon: const MacosIcon(FreenoteIcons.text),
+    showLabel: true,
+    tooltipMessage: 'Insert Text Box',
+    onPressed: cmds.isEnabled(CommandId.insertText)
+        ? () => cmds.run(CommandId.insertText)
+        : null,
+  );
+
+  /// The shape presets in menu order: key, label, icon.
+  static const _shapes = <(String, String, IconData)>[
+    ('rectangle', 'Rectangle', FreenoteIcons.shapeRectangle),
+    (
+      'rounded_rectangle',
+      'Rounded Rectangle',
+      FreenoteIcons.shapeRoundedRectangle,
+    ),
+    ('ellipse', 'Ellipse', FreenoteIcons.shapeEllipse),
+    ('triangle', 'Triangle', FreenoteIcons.shapeTriangle),
+    ('arrow', 'Arrow', FreenoteIcons.shapeArrow),
+    ('star', 'Star', FreenoteIcons.shapeStar),
+    ('line', 'Line', FreenoteIcons.shapeLine),
+  ];
+
+  static ToolbarItem _shapeButton(AppState app) => ToolBarPullDownButton(
+    label: 'Shape',
+    icon: FreenoteIcons.shape,
+    tooltipMessage: 'Insert Shape',
+    // Null items disable the pull-down.
+    items: app.canInsertObjects
+        ? [
+            for (final (preset, label, icon) in _shapes)
+              MacosPulldownMenuItem(
+                label: label,
+                title: Row(
+                  children: [
+                    MacosIcon(icon, size: 14),
+                    const SizedBox(width: 8),
+                    Text(label),
+                  ],
+                ),
+                onTap: () => app.insertShape(preset),
+              ),
+          ]
+        : null,
+  );
+
+  static ToolbarItem _imageButton(FreenoteCommands cmds) => ToolBarIconButton(
+    label: 'Image',
+    icon: const MacosIcon(FreenoteIcons.image),
+    showLabel: true,
+    tooltipMessage: 'Insert Image…',
+    onPressed: cmds.isEnabled(CommandId.insertImage)
+        ? () => cmds.run(CommandId.insertImage)
+        : null,
+  );
 }
 
 String _modeLabel(InspectorMode m) => switch (m) {

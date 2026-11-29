@@ -24,7 +24,9 @@ abstract final class FreenoteIcons {
   static const IconData sendToBack = LucideIcons.sendToBack;
   static const IconData lock = LucideIcons.lock;
 
-  // Shape presets (the rectangle is [shape]).
+  // Shape presets.
+  static const IconData shapeRectangle = LucideIcons.square;
+  static const IconData shapeRoundedRectangle = LucideIcons.squareRoundCorner;
   static const IconData shapeEllipse = LucideIcons.circle;
   static const IconData shapeTriangle = LucideIcons.triangle;
   static const IconData shapeStar = LucideIcons.star;
