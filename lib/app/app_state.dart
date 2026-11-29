@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../document/document_io.dart';
 import '../document/document_session.dart';
+import '../document/recent_files.dart';
 import '../shell/alerts.dart';
 import '../shell/notes/notes_controller.dart';
 import 'scope.dart';
@@ -123,6 +124,7 @@ final class AppState extends ChangeNotifier {
   /// zoom to fit.
   void replaceSession(DocumentSession? next) {
     final old = _session;
+    final oldPath = old?.path;
     old?.removeListener(notifyListeners);
     _session = next;
     next?.addListener(notifyListeners);
@@ -135,6 +137,24 @@ final class AppState extends ChangeNotifier {
     _zoom = const ZoomFit();
     notifyListeners();
     old?.dispose();
+    // The session's file keeps its security scope until the session ends.
+    if (oldPath != null) unawaited(_release(oldPath));
+  }
+
+  Future<void> _release(String path) async {
+    try {
+      await services.recents?.release(path);
+    } on Object {
+      // Nothing to do: the scope ends with the process anyway.
+    }
+  }
+
+  Future<void> _remember(String path) async {
+    try {
+      await services.recents?.add(path);
+    } on Object {
+      // A recents failure must never fail the open or save.
+    }
   }
 
   // Flows. Each commits uncommitted presenter notes (`notes.flush()`, which
@@ -176,6 +196,23 @@ final class AppState extends ChangeNotifier {
   /// another new/open/close/duplicate is in progress is ignored.
   Future<void> openPath(String path) => _exclusive(() => _openPath(path));
 
+  /// Opens a file from the recent list: resolves its bookmark (starting
+  /// security-scoped access), then opens it like [openPath]. A file that is
+  /// gone is reported, dropped from the list, and the session is untouched.
+  Future<void> openRecent(RecentFile file) => _exclusive(() async {
+    final recents = services.recents;
+    if (recents == null) return;
+    final path = await recents.resolve(file);
+    if (path == null) {
+      await services.alerts.notFound(file.displayName);
+      return;
+    }
+    await _openPath(path);
+    // The open was refused, failed or was a no-op: nothing holds the scope
+    // taken by resolve, unless it is the file that is already open.
+    if (!_isCurrentFile(path)) await _release(path);
+  });
+
   bool _isCurrentFile(String path) {
     final current = _session?.path;
     return current != null && _canonical(current) == _canonical(path);
@@ -200,6 +237,7 @@ final class AppState extends ChangeNotifier {
     }
     if (!await _retireCurrent()) return;
     _swap(DocumentSession(result.document, path: path, actor: actor));
+    await _remember(path);
     if (!result.report.isLossless) {
       await services.alerts.fidelity(name, result.report);
     }
@@ -230,7 +268,7 @@ final class AppState extends ChangeNotifier {
     notes.flush();
     final path = await services.dialogs.pickSave(suggestedName: s.displayName);
     if (path == null || !identical(_session, s)) return;
-    await _save(s, path);
+    if (await _save(s, path)) await _remember(path);
   }
 
   /// Writes a copy to a picked path and opens the copy, as Keynote does.
@@ -272,12 +310,16 @@ final class AppState extends ChangeNotifier {
       notes.flush();
       // Taken together, before any await: [revision] is exactly the state
       // [toDocument] captures, so edits made during the write stay dirty.
+      final previous = s.path;
       final revisionAtStart = s.revision;
       final doc = s.toDocument();
       final error = await _write(doc, path);
       if (error == null) {
         if (identical(_session, s)) {
           s.markSaved(path: path, revision: revisionAtStart);
+          if (previous != null && previous != path) {
+            unawaited(_release(previous));
+          }
         }
         // The document has a real file now; the recovery copy (if any) is
         // stale. Inside the job so no queued autosave can write it later.
@@ -335,6 +377,7 @@ final class AppState extends ChangeNotifier {
           );
           if (target == null || !identical(_session, s)) return false;
           if (!await _save(s, target)) return false;
+          await _remember(target);
           path = target;
       }
     }

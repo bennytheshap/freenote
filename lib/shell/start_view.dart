@@ -4,10 +4,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../app/scope.dart';
 
 /// Shown when no document is open: New and Open… buttons, and an optional
-/// recents section.
-///
-/// Seam for Task 13: pass [recentsBuilder] (or build the recents list from
-/// `FreenoteScope.servicesOf` inside it). It is placed below the buttons;
+/// recents section: [recentsBuilder]'s widget is placed below the buttons;
 /// when null nothing is shown.
 class StartView extends StatelessWidget {
   const StartView({super.key, this.recentsBuilder});

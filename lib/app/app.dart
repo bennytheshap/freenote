@@ -11,6 +11,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../commands/commands.dart';
 import '../commands/menus.dart';
 import '../shell/editor_window.dart';
+import '../shell/recents_list.dart';
 import '../shell/start_view.dart';
 import 'app_state.dart';
 import 'scope.dart';
@@ -97,6 +98,6 @@ class _Root extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       FreenoteScope.of(context).session == null
-      ? const StartView()
+      ? StartView(recentsBuilder: (_) => const RecentsList())
       : const EditorWindow();
 }

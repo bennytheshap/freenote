@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:freenote/document/document_io.dart';
 import 'package:freenote/document/file_dialogs.dart';
+import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/shell/alerts.dart';
 import 'package:freenote_core/freenote_core.dart';
 
@@ -85,4 +86,34 @@ final class FakeLossyAdapter implements FormatAdapter {
   @override
   Future<ExportResult> export(FreenoteDocument doc) =>
       throw UnsupportedError('no export');
+}
+
+/// A bookmark store that records calls. Bookmarks look like `bm:<path>#<n>`;
+/// [staleNext] makes the next resolve report stale; [unresolvable] paths fail.
+final class FakeBookmarkStore implements BookmarkStore {
+  final List<String> created = [];
+  final List<String> resolved = [];
+  final List<String> released = [];
+  final Set<String> unresolvable = {};
+  bool staleNext = false;
+  int _n = 0;
+
+  @override
+  Future<String?> create(String path) async {
+    created.add(path);
+    return 'bm:$path#${_n++}';
+  }
+
+  @override
+  Future<ResolvedBookmark?> resolve(String bookmark) async {
+    final path = bookmark.substring(3, bookmark.lastIndexOf('#'));
+    if (unresolvable.contains(path)) return null;
+    resolved.add(path);
+    final stale = staleNext;
+    staleNext = false;
+    return ResolvedBookmark(path, stale: stale);
+  }
+
+  @override
+  Future<void> release(String path) async => released.add(path);
 }

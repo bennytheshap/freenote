@@ -178,7 +178,10 @@ void main() {
     await t.pump();
     bar = t.widget<PlatformMenuBar>(find.byType(PlatformMenuBar));
     expect(labels(bar), contains('Undo New Slide'));
-    expect(labels(bar), isNot(contains('Open Recent')));
+    expect(
+      labels(bar),
+      containsAllInOrder(['Open…', 'Open Recent', 'Clear Menu']),
+    );
   });
 
   testWidgets('Select All reaches a focused text field', (t) async {

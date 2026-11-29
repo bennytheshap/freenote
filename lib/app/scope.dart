@@ -3,12 +3,13 @@ import 'package:flutter/widgets.dart';
 import '../document/autosave.dart';
 import '../document/document_io.dart';
 import '../document/file_dialogs.dart';
+import '../document/recent_files.dart';
 import '../document/save_queue.dart';
 import '../shell/alerts.dart';
 import 'app_state.dart';
 
 /// The app's services: document IO, file dialogs, alerts, and the save
-/// queue with autosave and crash recovery. Later tasks add recent files.
+/// queue with autosave and crash recovery, and the recent files list.
 ///
 /// Without a [recovery] store there is no autosave (the default for states
 /// built in tests); pass [autosaver] to supply one with custom timing.
@@ -18,6 +19,7 @@ class AppServices {
     this.dialogs = const FileSelectorDialogs(),
     this.alerts = const SilentAlertPresenter(),
     this.recovery,
+    this.recents,
     SaveQueue? saveQueue,
     Autosaver? autosaver,
   }) : io = io ?? DocumentIo(),
@@ -30,6 +32,9 @@ class AppServices {
 
   /// Where untitled documents are autosaved; null disables autosave.
   final RecoveryStore? recovery;
+
+  /// Recently used documents; null in states that don't track them.
+  final RecentFiles? recents;
 
   /// Every write of a document file or recovery file goes through this queue
   /// (manual save, autosave), so none interleave.

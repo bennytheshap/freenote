@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../document/recent_files.dart';
 import 'commands.dart';
 
 /// One entry of a menu: a command, or a platform-provided macOS item.
@@ -17,6 +18,11 @@ final class _Cmd extends _Entry {
 final class _Provided extends _Entry {
   const _Provided(this.type);
   final PlatformProvidedMenuItemType type;
+}
+
+/// File > Open Recent: the recent documents, a divider, then Clear Menu.
+final class _Recents extends _Entry {
+  const _Recents();
 }
 
 /// A menu is a list of groups; groups are separated by dividers.
@@ -46,7 +52,11 @@ List<_Menu> _structure(TargetPlatform platform) {
     (
       label: 'File',
       groups: [
-        [const _Cmd(CommandId.newDocument), const _Cmd(CommandId.open)],
+        [
+          const _Cmd(CommandId.newDocument),
+          const _Cmd(CommandId.open),
+          const _Recents(),
+        ],
         [const _Cmd(CommandId.close)],
         [
           const _Cmd(CommandId.save),
@@ -131,7 +141,10 @@ Widget buildMenus({
   );
   if (platform != TargetPlatform.macOS) return body;
   return ListenableBuilder(
-    listenable: commands.app,
+    listenable: Listenable.merge([
+      commands.app,
+      ?commands.app.services.recents,
+    ]),
     child: body,
     builder: (context, body) =>
         PlatformMenuBar(menus: _platformMenus(commands, platform), child: body),
@@ -149,6 +162,7 @@ List<PlatformMenuItem> _platformMenus(
       onSelected: commands.isEnabled(id) ? () => commands.run(id) : null,
     ),
     _Provided(:final type) => PlatformProvidedMenuItem(type: type),
+    _Recents() => _recentMenu(commands),
   };
   return [
     for (final m in _structure(platform))
@@ -161,6 +175,35 @@ List<PlatformMenuItem> _platformMenus(
         ],
       ),
   ];
+}
+
+PlatformMenu _recentMenu(FreenoteCommands commands) {
+  final recents = commands.app.services.recents;
+  final items = recents?.items ?? const <RecentFile>[];
+  final labels = recentLabels(items);
+  return PlatformMenu(
+    label: 'Open Recent',
+    menus: [
+      if (items.isNotEmpty)
+        PlatformMenuItemGroup(
+          members: [
+            for (var i = 0; i < items.length; i++)
+              PlatformMenuItem(
+                label: labels[i],
+                onSelected: () => commands.app.openRecent(items[i]),
+              ),
+          ],
+        ),
+      PlatformMenuItemGroup(
+        members: [
+          PlatformMenuItem(
+            label: 'Clear Menu',
+            onSelected: items.isEmpty ? null : recents!.clear,
+          ),
+        ],
+      ),
+    ],
+  );
 }
 
 class CommandIntent extends Intent {
@@ -248,7 +291,10 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.commands.app,
+      listenable: Listenable.merge([
+        widget.commands.app,
+        ?widget.commands.app.services.recents,
+      ]),
       builder: (context, _) {
         final theme = MacosTheme.of(context);
         return Container(
@@ -398,7 +444,9 @@ class _Panel extends StatelessWidget {
                     color: theme.dividerColor,
                   ),
                 for (final e in groups[i])
-                  if (e case _Cmd(:final id))
+                  if (e case _Recents())
+                    _RecentsRow(commands: commands, onDone: onDone)
+                  else if (e case _Cmd(:final id))
                     _Row(
                       label: commands.label(id),
                       hint: switch (commands.shortcut(id, platform)) {
@@ -476,6 +524,102 @@ class _RowState extends State<_Row> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The in-window Open Recent row: opens a submenu to its right on hover or
+/// tap, listing the recents and Clear Menu.
+class _RecentsRow extends StatefulWidget {
+  const _RecentsRow({required this.commands, required this.onDone});
+
+  final FreenoteCommands commands;
+  final VoidCallback onDone;
+
+  @override
+  State<_RecentsRow> createState() => _RecentsRowState();
+}
+
+class _RecentsRowState extends State<_RecentsRow> {
+  final _controller = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.commands.app;
+    final recents = app.services.recents;
+    final items = recents?.items ?? const <RecentFile>[];
+    final labels = recentLabels(items);
+    final theme = MacosTheme.of(context);
+    return RawMenuAnchor(
+      controller: _controller,
+      overlayBuilder: (context, info) => Positioned(
+        left: info.anchorRect.right,
+        top: info.anchorRect.top - 4,
+        child: TapRegion(
+          groupId: info.tapRegionGroupId,
+          child: DefaultTextStyle(
+            style: _text(context),
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 200),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.canvasColor,
+                border: Border.all(color: theme.dividerColor),
+                borderRadius: BorderRadius.circular(6),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: IntrinsicWidth(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      _Row(
+                        label: labels[i],
+                        hint: null,
+                        enabled: true,
+                        onTap: () {
+                          widget.onDone();
+                          app.openRecent(items[i]);
+                        },
+                      ),
+                    if (items.isNotEmpty)
+                      Container(
+                        height: 1,
+                        margin: const EdgeInsets.symmetric(
+                          vertical: 4,
+                          horizontal: 8,
+                        ),
+                        color: theme.dividerColor,
+                      ),
+                    _Row(
+                      label: 'Clear Menu',
+                      hint: null,
+                      enabled: items.isNotEmpty,
+                      onTap: () {
+                        widget.onDone();
+                        recents?.clear();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      builder: (context, controller, _) => _Row(
+        label: 'Open Recent',
+        hint: '\u25B8',
+        enabled: true,
+        onTap: () => controller.isOpen ? controller.close() : controller.open(),
       ),
     );
   }
