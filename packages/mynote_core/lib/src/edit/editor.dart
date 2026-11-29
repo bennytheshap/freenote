@@ -21,7 +21,8 @@ final class Transaction {
 
   /// Each `(id, key)` written, with its value and stamp before this
   /// transaction (once per key). A node created by the transaction records
-  /// [kDeleted] as `true` with a null stamp, since it did not exist before.
+  /// only [kDeleted], as `true` with a null stamp, since it did not exist
+  /// before; its initial properties and position are not recorded.
   final List<(ObjectId, String, Object?, OpStamp?)> priorValues;
 }
 
@@ -72,10 +73,12 @@ final class TxBuilder {
   /// Sets property [key] of node [id] to [value] (reserved keys included).
   void set(ObjectId id, String key, Object? value) {
     final op = SetProp(_clock.tick(), id, key, value);
-    _prior.putIfAbsent((
-      id,
-      key,
-    ), () => (_store.valueOf(id, key), _store.stampOf(id, key)));
+    if (!_created.containsKey(id)) {
+      _prior.putIfAbsent((
+        id,
+        key,
+      ), () => (_store.valueOf(id, key), _store.stampOf(id, key)));
+    }
     _written[(id, key)] = op.value;
     _ops.add(op);
   }
@@ -166,6 +169,9 @@ final class DocumentEditor {
   UndoManager? _undo;
 
   DocStore get store => _store;
+
+  /// The actor stamping this editor's ops.
+  ActorId get actor => _clock.actor;
 
   /// Records every subsequent non-empty transaction in [undo].
   void attachUndo(UndoManager undo) => _undo = undo;

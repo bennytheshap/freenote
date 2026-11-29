@@ -1,16 +1,14 @@
 import 'dart:collection';
 
-import '../crdt/clock.dart';
-import '../crdt/ops.dart';
-import '../ids.dart';
 import 'editor.dart';
 
 /// Per-user undo and redo of a [DocumentEditor]'s local transactions.
 ///
 /// Undo is a new transaction, labelled `"Undo <label>"`, that writes each
 /// prior value back with fresh stamps, skipping any `(id, key)` whose current
-/// stamp is no longer the one the transaction wrote (someone changed it
-/// since). Redo reverts the undo the same way, labelled `"Redo <label>"`.
+/// stamp belongs to another actor (someone else changed it since). This
+/// user's own writes, including earlier undos and redos, never block. Redo
+/// reverts the undo the same way, labelled `"Redo <label>"`.
 final class UndoManager {
   UndoManager(this._editor, {this.limit = 500}) {
     RangeError.checkNotNegative(limit, 'limit');
@@ -71,16 +69,12 @@ final class UndoManager {
   }
 
   Transaction _revert(Transaction t, String label) {
-    final wrote = <(ObjectId, String), OpStamp>{
-      for (final op in t.ops)
-        if (op case SetProp(:final target, :final key, :final stamp))
-          (target, key): stamp,
-    };
     _applying = true;
     try {
       return _editor.transact(label, (tx) {
         for (final (id, key, value, _) in t.priorValues) {
-          if (_editor.store.stampOf(id, key) != wrote[(id, key)]) continue;
+          final current = _editor.store.stampOf(id, key);
+          if (current != null && current.actor != _editor.actor) continue;
           tx.set(id, key, value);
         }
       });

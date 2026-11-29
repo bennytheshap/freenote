@@ -110,10 +110,94 @@ void main() {
     editor.transact('Set 1', (tx) => tx.set(n, 'v', 1));
     editor.transact('Set 2', (tx) => tx.set(n, 'v', 2));
     expect(undo.undo()!.label, 'Undo Set 2');
+    expect(editor.store.valueOf(n, 'v'), 1);
     expect(undo.undo()!.label, 'Undo Set 1');
+    expect(editor.store.valueOf(n, 'v'), isNull);
     expect(undo.canUndo, isFalse);
     expect(undo.undo(), isNull);
     expect(editor.store.node(n), isNotNull);
     expect(editor.store.node(n)!.deleted, isFalse);
+  });
+
+  test('sequential undo of same key restores original', () {
+    final (editor, undo) = setup();
+    late ObjectId n;
+    editor.transact('Add', (tx) => n = tx.create('shape', props: {'v': 0}));
+    editor.transact('Set 1', (tx) => tx.set(n, 'v', 1));
+    editor.transact('Set 2', (tx) => tx.set(n, 'v', 2));
+    undo.undo();
+    undo.undo();
+    expect(editor.store.valueOf(n, 'v'), 0);
+    undo.redo();
+    undo.redo();
+    expect(editor.store.valueOf(n, 'v'), 2);
+  });
+
+  test('undo redo undo values', () {
+    final (editor, undo) = setup();
+    late ObjectId n;
+    editor.transact('Add', (tx) => n = tx.create('shape', props: {'v': 0}));
+    editor.transact('Set 1', (tx) => tx.set(n, 'v', 1));
+    final values = <Object?>[];
+    undo.undo();
+    values.add(editor.store.valueOf(n, 'v'));
+    undo.redo();
+    values.add(editor.store.valueOf(n, 'v'));
+    undo.undo();
+    values.add(editor.store.valueOf(n, 'v'));
+    undo.redo();
+    values.add(editor.store.valueOf(n, 'v'));
+    expect(values, [0, 1, 0, 1]);
+  });
+
+  test('undo of move restores position', () {
+    final (editor, undo) = setup();
+    late ObjectId deck, other, s0, s1, s2;
+    editor.transact('Setup', (tx) {
+      deck = tx.create('deck');
+      other = tx.create('deck');
+      s0 = tx.create('slide', parent: deck, list: 'slides');
+      s1 = tx.create('slide', parent: deck, list: 'slides');
+      s2 = tx.create('slide', parent: deck, list: 'slides');
+    });
+    editor.transact(
+      'Move',
+      (tx) => tx.move(s2, parent: deck, list: 'slides', index: 0),
+    );
+    editor.transact(
+      'Reparent',
+      (tx) => tx.move(s0, parent: other, list: 'slides'),
+    );
+    expect(editor.store.children(deck, 'slides'), [s2, s1]);
+    undo.undo();
+    expect(editor.store.children(deck, 'slides'), [s2, s0, s1]);
+    expect(editor.store.children(other, 'slides'), isEmpty);
+    undo.undo();
+    expect(editor.store.children(deck, 'slides'), [s0, s1, s2]);
+    undo.redo();
+    expect(editor.store.children(deck, 'slides'), [s2, s0, s1]);
+  });
+
+  test('undo of create only tombstones created nodes', () {
+    final (editor, undo) = setup();
+    late ObjectId deck, slide;
+    editor.transact('Add Deck', (tx) => deck = tx.create('deck'));
+    final t = editor.transact('Add Slide', (tx) {
+      slide = tx.create(
+        'slide',
+        parent: deck,
+        list: 'slides',
+        props: {'title': 'Hi'},
+      );
+      tx.set(slide, 'opacity', 0.5);
+    });
+    expect(t.priorValues, [(slide, kDeleted, true, null)]);
+    final u = undo.undo()!;
+    expect(u.ops, hasLength(1));
+    expect((u.ops.single as SetProp).key, kDeleted);
+    expect(editor.store.node(slide)!.props, {'title': 'Hi', 'opacity': 0.5});
+    undo.redo();
+    expect(editor.store.children(deck, 'slides'), [slide]);
+    expect(editor.store.node(slide)!.props, {'title': 'Hi', 'opacity': 0.5});
   });
 }
