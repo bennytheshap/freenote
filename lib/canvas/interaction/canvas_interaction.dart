@@ -16,6 +16,7 @@ import '../../shell/canvas/slide_view.dart';
 import '../canvas_controller.dart';
 import '../media_images.dart';
 import 'click_counter.dart';
+import 'guides_overlay.dart';
 import '../selection_frame.dart';
 import 'selection_overlay.dart';
 
@@ -300,6 +301,13 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
                     session: widget.session,
                     slide: widget.slide.id,
                     scale: scale,
+                  ),
+                ),
+                Positioned.fill(
+                  child: GuidesOverlay(
+                    controller: _controller,
+                    scale: scale,
+                    outset: kCanvasOutset,
                   ),
                 ),
                 Positioned.fill(
