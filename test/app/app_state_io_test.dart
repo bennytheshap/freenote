@@ -374,4 +374,112 @@ void main() {
       expect(app.session, same(s));
     });
   });
+
+  group('never discards edits during a swap', () {
+    test('an edit during the pre-swap save is saved before the swap', () async {
+      final other = await makeFile('o.freenote');
+      final s = await savedSession('a.freenote');
+      final gate = Completer<void>();
+      var n = 0;
+      final app = makeApp(
+        s,
+        write: (p, b) async {
+          if (n++ == 0) await gate.future;
+          File(p).writeAsBytesSync(b);
+        },
+      );
+      addSlide(s);
+      final opening = app.openPath(other);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      addSlide(s);
+      gate.complete();
+      await opening;
+      expect(app.session!.path, other);
+      final onDisk = decodeFreenote(
+        File(at('a.freenote')).readAsBytesSync(),
+        importActor: newActorId(),
+      );
+      expect(projectPresentation(onDisk.store).slides.length, 3);
+    });
+
+    test('edits that keep arriving abort open and keep the session', () async {
+      final other = await makeFile('o.freenote');
+      final s = await savedSession('a.freenote');
+      final app = makeApp(
+        s,
+        write: (p, b) async {
+          addSlide(s);
+          File(p).writeAsBytesSync(b);
+        },
+      );
+      addSlide(s);
+      await app.openPath(other);
+      expect(app.session, same(s));
+      expect(s.isDirty, isTrue);
+    });
+
+    test('edits that keep arriving abort New and close', () async {
+      final s = await savedSession('a.freenote');
+      final app = makeApp(
+        s,
+        write: (p, b) async {
+          addSlide(s);
+          File(p).writeAsBytesSync(b);
+        },
+      );
+      addSlide(s);
+      await app.newDocument();
+      expect(app.session, same(s));
+      await app.close();
+      expect(app.session, same(s));
+    });
+
+    test('a second New/Open while one is in flight is ignored', () async {
+      final other = await makeFile('o.freenote');
+      final s = await savedSession('a.freenote');
+      final gate = Completer<void>();
+      final app = makeApp(
+        s,
+        write: (p, b) async {
+          await gate.future;
+          File(p).writeAsBytesSync(b);
+        },
+      );
+      addSlide(s);
+      final first = app.newDocument();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      var secondDone = false;
+      final second = app.newDocument().then((_) => secondDone = true);
+      final third = app.openPath(other);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(secondDone, isTrue);
+      gate.complete();
+      await Future.wait([first, second, third]);
+      expect(app.session!.path, isNull);
+    });
+
+    test('opening the file already open is a no-op', () async {
+      final s = await savedSession('a.freenote');
+      final app = makeApp(s);
+      addSlide(s);
+      await app.openPath('${dir.path}/./a.freenote');
+      expect(app.session, same(s));
+      expect(s.isDirty, isTrue);
+      expect(s.presentation.slides.length, 2);
+      expect(alerts.errors, isEmpty);
+    });
+
+    test('duplicate onto the same path is refused without writing', () async {
+      final s = await savedSession('a.freenote');
+      final before = File(at('a.freenote')).readAsBytesSync();
+      final app = makeApp(s);
+      addSlide(s);
+      dialogs.saveAnswers.add(at('a.freenote'));
+      await app.duplicate();
+      expect(alerts.errors.single.saving, isTrue);
+      expect(app.session, same(s));
+      expect(s.isDirty, isTrue);
+      expect(File(at('a.freenote')).readAsBytesSync(), before);
+    });
+  });
 }

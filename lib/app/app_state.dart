@@ -133,16 +133,30 @@ final class AppState extends ChangeNotifier {
   /// interleaved writes and a later save writes the newer state.
   Future<void> _saveTail = Future.value();
 
-  Future<void> newDocument() async {
-    if (!await _retireCurrent()) return;
-    _swap(DocumentSession.untitled());
+  bool _swapping = false;
+
+  /// Runs a flow that can replace the session. A call made while another
+  /// such flow is in progress is ignored, not queued.
+  Future<void> _exclusive(Future<void> Function() flow) async {
+    if (_swapping) return;
+    _swapping = true;
+    try {
+      await flow();
+    } finally {
+      _swapping = false;
+    }
   }
 
-  /// Picks a file, then [openPath].
-  Future<void> open() async {
+  Future<void> newDocument() => _exclusive(() async {
+    if (!await _retireCurrent()) return;
+    _swap(DocumentSession.untitled());
+  });
+
+  /// Picks a file, then opens it.
+  Future<void> open() => _exclusive(() async {
     final path = await services.dialogs.pickOpen(extensions: _importable);
-    if (path != null) await openPath(path);
-  }
+    if (path != null) await _openPath(path);
+  });
 
   /// Opens [path] into a new session.
   ///
@@ -150,7 +164,20 @@ final class AppState extends ChangeNotifier {
   /// nothing), then settle the current session (save it, or ask keep/delete
   /// for an untitled one; cancel or a failed save aborts), then swap, then
   /// show the fidelity report when the import was lossy.
-  Future<void> openPath(String path) async {
+  ///
+  /// Opening the file that is already open does nothing. A call made while
+  /// another new/open/close/duplicate is in progress is ignored.
+  Future<void> openPath(String path) => _exclusive(() => _openPath(path));
+
+  bool _isCurrentFile(String path) {
+    final current = _session?.path;
+    return current != null && _canonical(current) == _canonical(path);
+  }
+
+  String _canonical(String path) => p.normalize(p.absolute(path));
+
+  Future<void> _openPath(String path) async {
+    if (_isCurrentFile(path)) return;
     final name = p.basename(path);
     if (!await File(path).exists()) {
       await services.alerts.notFound(p.basenameWithoutExtension(name));
@@ -172,11 +199,11 @@ final class AppState extends ChangeNotifier {
   }
 
   /// Settles the current session and closes it to the start view.
-  Future<void> close() async {
+  Future<void> close() => _exclusive(() async {
     if (_session == null) return;
     if (!await _retireCurrent()) return;
     _swap(null);
-  }
+  });
 
   Future<void> save() async {
     final s = _session;
@@ -200,7 +227,9 @@ final class AppState extends ChangeNotifier {
   }
 
   /// Writes a copy to a picked path and opens the copy, as Keynote does.
-  Future<void> duplicate() async {
+  Future<void> duplicate() => _exclusive(_duplicate);
+
+  Future<void> _duplicate() async {
     final s = _session;
     if (s == null) return;
     notes.flush();
@@ -208,6 +237,17 @@ final class AppState extends ChangeNotifier {
       suggestedName: '${s.displayName} copy',
     );
     if (path == null || !identical(_session, s)) return;
+    if (_isCurrentFile(path)) {
+      // Never overwrite the original with itself.
+      await services.alerts.error(
+        DocumentIoException(
+          fileName: p.basename(path),
+          reason: 'Choose a different name for the copy.',
+          saving: true,
+        ),
+      );
+      return;
+    }
     final error = await _serialized(() async {
       notes.flush();
       return _write(s.toDocument(), path);
@@ -216,7 +256,7 @@ final class AppState extends ChangeNotifier {
       await services.alerts.error(error);
       return;
     }
-    await openPath(path);
+    await _openPath(path);
   }
 
   /// Saves [s] to [path] and records it; alerts and returns false on failure.
@@ -262,34 +302,47 @@ final class AppState extends ChangeNotifier {
   }
 
   /// Settles the current session before it is replaced or closed. Returns
-  /// false when the operation must stop.
+  /// true only when it is safe to drop it: saved with no edits since, or
+  /// deliberately deleted. Edits that arrive while a save runs trigger
+  /// another save (up to [_maxRetireSaves] in all); if the session is still
+  /// dirty after that the operation stops and the session stays.
   Future<bool> _retireCurrent() async {
     final s = _session;
     if (s == null) return true;
     notes.flush();
-    final path = s.path;
-    if (path != null) {
-      return !s.isDirty || await _save(s, path);
+    var path = s.path;
+    if (path == null) {
+      if (!s.isDirty && !s.undo.canUndo) return true;
+      switch (await services.alerts.keepNewPresentation()) {
+        case KeepChoice.cancel:
+          return false;
+        case KeepChoice.delete:
+          _discardRecovery(s);
+          return identical(_session, s);
+        case KeepChoice.save:
+          final target = await services.dialogs.pickSave(
+            suggestedName: s.displayName,
+          );
+          if (target == null || !identical(_session, s)) return false;
+          if (!await _save(s, target)) return false;
+          path = target;
+      }
     }
-    if (!s.isDirty && !s.undo.canUndo) return true;
-    switch (await services.alerts.keepNewPresentation()) {
-      case KeepChoice.cancel:
-        return false;
-      case KeepChoice.delete:
-        _discardRecovery(s);
-        return true;
-      case KeepChoice.save:
-        final target = await services.dialogs.pickSave(
-          suggestedName: s.displayName,
-        );
-        return target != null && await _save(s, target);
+    for (var i = 0; i < _maxRetireSaves; i++) {
+      notes.flush();
+      if (!identical(_session, s)) return false;
+      if (!s.isDirty) return true;
+      if (!await _save(s, path)) return false;
     }
+    notes.flush();
+    return identical(_session, s) && !s.isDirty;
   }
 
-  void _swap(DocumentSession? next) {
-    notes.flush();
-    replaceSession(next);
-  }
+  static const _maxRetireSaves = 3;
+
+  /// Replaces the session. Only called right after [_retireCurrent], with no
+  /// await between, so nothing typed since its final flush can be lost.
+  void _swap(DocumentSession? next) => replaceSession(next);
 
   /// Where the autosaver's recovery file for [session] is deleted.
   void _discardRecovery(DocumentSession session) {}
