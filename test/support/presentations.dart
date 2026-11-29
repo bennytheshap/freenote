@@ -142,7 +142,7 @@ core.SlideObject rect(String id, core.Geometry g, {bool locked = false}) =>
 
 /// A group of [children] (slide coordinates) whose geometry is their
 /// bounding box, per the group convention.
-core.SlideObject group(
+core.SlideObject groupOf(
   String id,
   List<core.SlideObject> children, {
   bool locked = false,
