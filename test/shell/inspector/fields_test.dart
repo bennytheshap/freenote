@@ -207,4 +207,99 @@ void main() {
     expect(picked!.blue, closeTo(0.0, 1e-3));
     expect(picked!.alpha, closeTo(1.0, 1e-3));
   });
+
+  testWidgets('arrow keys do nothing on a mixed or blank field', (t) async {
+    for (final (value, mixed) in [(null, true), (null, false), (5.0, true)]) {
+      final committed = <double>[];
+      final key = UniqueKey();
+      await _pumpField(
+        t,
+        NumberField(
+          key: key,
+          value: value,
+          mixed: mixed,
+          min: 4,
+          max: 100,
+          onCommit: committed.add,
+        ),
+      );
+      await t.tap(find.byKey(key));
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.pump();
+      expect(committed, isEmpty, reason: 'value $value mixed $mixed');
+      expect(_fieldText(t, find.byKey(key)), '');
+      // A number typed into the mixed field steps from what was typed.
+      await t.enterText(find.byKey(key), '50');
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await t.pump();
+      expect(committed, [51.0]);
+    }
+  });
+
+  testWidgets('commits the displayed (rounded) value', (t) async {
+    final committed = <double>[];
+    final key = const Key('num');
+    await _pumpField(
+      t,
+      StatefulBuilder(
+        builder: (context, setState) => NumberField(
+          key: key,
+          value: committed.isEmpty ? 10 : committed.last,
+          max: 100,
+          suffix: '%',
+          onCommit: (v) => setState(() => committed.add(v)),
+        ),
+      ),
+    );
+    await t.enterText(find.byKey(key), '50.4%');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    expect(committed, [50.0]);
+    expect(_fieldText(t, find.byKey(key)), '50');
+  });
+
+  testWidgets('a refused commit shows the stored value again', (t) async {
+    var calls = 0;
+    final key = const Key('num');
+    await _pumpField(
+      t,
+      NumberField(
+        key: key,
+        value: 42,
+        max: 100,
+        onCommit: (_) => calls++, // The store refuses: value stays 42.
+      ),
+    );
+    await t.enterText(find.byKey(key), '250');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pump();
+    expect(calls, 1);
+    expect(_fieldText(t, find.byKey(key)), '42');
+  });
+
+  testWidgets('typed value commits once when the field unmounts', (t) async {
+    final committed = <double>[];
+    final key = const Key('num');
+    await _pumpField(
+      t,
+      NumberField(key: key, value: 10, onCommit: committed.add),
+    );
+    await t.enterText(find.byKey(key), '250');
+    expect(committed, isEmpty);
+    await t.pumpWidget(const SizedBox());
+    await t.pump();
+    expect(committed, [250.0]);
+    // Garbled text on unmount commits nothing.
+    final key2 = const Key('num2');
+    await _pumpField(
+      t,
+      NumberField(key: key2, value: 10, onCommit: committed.add),
+    );
+    await t.enterText(find.byKey(key2), 'abc');
+    await t.pumpWidget(const SizedBox());
+    await t.pump();
+    expect(committed, [250.0]);
+  });
 }

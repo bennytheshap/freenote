@@ -289,4 +289,64 @@ void main() {
     final appM = AppState.forTest(sMulti);
     expect(appM.canCropSelection, isFalse);
   });
+
+  testWidgets('typed description commits once when switching tabs', (t) async {
+    final s = _sessionWithImage();
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpImageInspector(t, s);
+    final rev = s.revision;
+    await t.enterText(find.byKey(const Key('image_description')), 'A lake');
+    await t.pump();
+    expect(s.revision, rev);
+    await t.tap(find.text('Arrange'));
+    await t.pump();
+    await t.pump();
+    expect(_img(s, id).description, 'A lake');
+    expect(s.revision, rev + 1);
+    expect(s.undo.undoLabel, 'Change Description');
+  });
+
+  testWidgets('Enter commits the description; Shift+Enter does not', (t) async {
+    final s = _sessionWithImage();
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpImageInspector(t, s);
+    final rev = s.revision;
+    await t.enterText(find.byKey(const Key('image_description')), 'Sky');
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pump();
+    expect(s.revision, rev);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    expect(_img(s, id).description, 'Sky');
+    expect(s.revision, rev + 1);
+    // Still focused and clean: a later blur writes nothing more.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump();
+    expect(s.revision, rev + 1);
+  });
+
+  testWidgets('changing the target while dirty commits outside build', (
+    t,
+  ) async {
+    final s = _sessionWithImage(extraImage: true);
+    final slide = s.presentation.slides.single;
+    final a = slide.contents.first.id;
+    final b = slide.contents.last.id;
+    s.select(ObjectSelection(slide.id, {a}));
+    await _pumpImageInspector(t, s);
+    await t.enterText(find.byKey(const Key('image_description')), 'First');
+    s.select(ObjectSelection(slide.id, {b}));
+    await t.pump();
+    await t.pump();
+    expect(t.takeException(), isNull);
+    expect(_img(s, a).description, 'First');
+    expect(_img(s, b).description, isNull);
+    expect(s.undo.undoLabel, 'Change Description');
+  });
 }

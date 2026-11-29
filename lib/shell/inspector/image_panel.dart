@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide ImageInfo;
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
@@ -43,9 +44,10 @@ class _ImagePanelState extends State<ImagePanel> {
   ];
 
   late final TextEditingController _descController = TextEditingController();
-  late final FocusNode _descFocus = FocusNode();
+  late final FocusNode _descFocus = FocusNode(onKeyEvent: _onDescKey);
   late final String _flushKey = 'image_desc_${identityHashCode(this)}';
   EditorFlush? _editors;
+  AppState? _app;
   bool _descDirty = false;
   core.ObjectId? _descObjectId;
 
@@ -63,7 +65,8 @@ class _ImagePanelState extends State<ImagePanel> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = context.getInheritedWidgetOfExactType<FreenoteScope>();
-    final editors = scope?.notifier?.editors;
+    _app = scope?.notifier;
+    final editors = _app?.editors;
     if (!identical(_editors, editors)) {
       _editors?.unregister(_flushKey, ifCurrent: _flushDescription);
       _editors = editors;
@@ -83,6 +86,13 @@ class _ImagePanelState extends State<ImagePanel> {
   void dispose() {
     _editors?.unregister(_flushKey, ifCurrent: _flushDescription);
     _descFocus.removeListener(_onDescFocus);
+    // Unmounting without a blur (e.g. switching inspector tabs): commit the
+    // typed description once the tree is unlocked.
+    final id = _descObjectId;
+    if (_descDirty && id != null) {
+      _commitDescriptionLater(id, _descController.text);
+    }
+    _descDirty = false;
     _descFocus.dispose();
     _descController.dispose();
     super.dispose();
@@ -116,7 +126,8 @@ class _ImagePanelState extends State<ImagePanel> {
     final wantText = obj?.description ?? '';
     if (id != _descObjectId || !_descFocus.hasFocus) {
       if (id != _descObjectId && _descDirty && _descObjectId != null) {
-        _commitDescription(_descObjectId!, _descController.text);
+        // Runs from didUpdateWidget (during build): write afterwards.
+        _commitDescriptionLater(_descObjectId!, _descController.text);
       }
       _descObjectId = id;
       _descDirty = false;
@@ -191,9 +202,40 @@ class _ImagePanelState extends State<ImagePanel> {
     }
   }
 
-  void _commitDescription(core.ObjectId id, String raw) {
+  /// Commits [raw] to [id] in a microtask (never during build or unmount),
+  /// unless the session was replaced meanwhile. A gone object is skipped by
+  /// [ObjectCommands.setProps].
+  void _commitDescriptionLater(core.ObjectId id, String raw) {
+    final session = widget.session;
+    final app = _app;
+    scheduleMicrotask(() {
+      if (app != null && !identical(app.session, session)) return;
+      _writeDescription(session, id, raw);
+    });
+  }
+
+  /// Enter commits the description; Shift+Enter inserts a newline.
+  KeyEventResult _onDescKey(FocusNode node, KeyEvent e) {
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    if (e.logicalKey != LogicalKeyboardKey.enter &&
+        e.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
+    _flushDescription();
+    return KeyEventResult.handled;
+  }
+
+  void _commitDescription(core.ObjectId id, String raw) =>
+      _writeDescription(widget.session, id, raw);
+
+  static void _writeDescription(
+    DocumentSession session,
+    core.ObjectId id,
+    String raw,
+  ) {
     final value = raw.isEmpty ? null : raw;
-    widget.session.setProps('Change Description', {id}, (so) {
+    session.setProps('Change Description', {id}, (so) {
       if (so.object is! core.ImageObject) return const {};
       return {core.Prop.description: value};
     });

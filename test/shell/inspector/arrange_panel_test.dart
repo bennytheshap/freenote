@@ -381,4 +381,30 @@ void main() {
       expect(_textOf(t, const Key('arrange_height')), '100');
     }
   });
+
+  testWidgets('typed width commits once when switching inspector tabs', (
+    t,
+  ) async {
+    final s = _sessionWithShapes([
+      core.Geometry(
+        position: (x: 100, y: 100),
+        size: (width: 200, height: 100),
+      ),
+    ]);
+    final slide = s.presentation.slides.single;
+    final id = slide.contents.single.id;
+    s.select(ObjectSelection(slide.id, {id}));
+    await _pumpArrange(t, s);
+    final rev = s.revision;
+    await t.enterText(find.byKey(const Key('arrange_width')), '250');
+    await t.pump();
+    expect(s.revision, rev);
+    // The segmented control takes no focus: no blur reaches the field.
+    await t.tap(find.text('Style'));
+    await t.pump();
+    await t.pump();
+    expect(_obj(s, id).object.geometry.size.width, closeTo(250, 1e-6));
+    expect(s.revision, rev + 1);
+    expect(s.undo.undoLabel, 'Resize');
+  });
 }

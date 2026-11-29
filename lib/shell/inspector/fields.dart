@@ -1,8 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
 
+import '../../app/app_state.dart';
 import '../../app/editor_flush.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
@@ -35,9 +39,13 @@ double? parseInspectorNumber(String raw, {String? suffix}) {
 
 /// A numeric inspector field backed by [MacosTextField].
 ///
-/// Commits on Enter or blur, accepts `,` or `.` as the decimal mark, steps by
-/// 1 (10 with Shift) on Up/Down arrows, clamps to [min]..[max], and reverts
-/// garbled, empty, or non-finite entries without calling [onCommit].
+/// Commits on Enter or blur (and, deferred to a microtask, when it unmounts
+/// with typed text), accepts `,` or `.` as the decimal mark, steps by 1 (10
+/// with Shift) on Up/Down arrows (not while mixed or blank), clamps to
+/// [min]..[max], rounds to [decimals] so the committed value is the shown
+/// one, and reverts garbled, empty, or non-finite entries without calling
+/// [onCommit]. After a commit it shows the value it is given back (the
+/// stored one), not the typed text.
 class NumberField extends StatefulWidget {
   const NumberField({
     super.key,
@@ -74,6 +82,7 @@ class _NumberFieldState extends State<NumberField> {
   late final FocusNode _focus;
   late final String _flushKey = 'inspector_number_${identityHashCode(this)}';
   EditorFlush? _editors;
+  AppState? _app;
   bool _dirty = false;
 
   String _formatted() => widget.mixed || widget.value == null
@@ -92,7 +101,8 @@ class _NumberFieldState extends State<NumberField> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = context.getInheritedWidgetOfExactType<FreenoteScope>();
-    final editors = scope?.notifier?.editors;
+    _app = scope?.notifier;
+    final editors = _app?.editors;
     if (!identical(_editors, editors)) {
       _editors?.unregister(_flushKey, ifCurrent: _flush);
       _editors = editors;
@@ -105,20 +115,29 @@ class _NumberFieldState extends State<NumberField> {
   @override
   void didUpdateWidget(NumberField old) {
     super.didUpdateWidget(old);
-    if (!_focus.hasFocus ||
-        old.value != widget.value ||
-        old.mixed != widget.mixed ||
-        old.decimals != widget.decimals) {
-      if (!_dirty || !_focus.hasFocus) {
-        _syncText();
-      }
-    }
+    // Typed text survives rebuilds; otherwise show what the store holds.
+    if (!_dirty || !_focus.hasFocus) _syncText();
   }
 
   @override
   void dispose() {
     _editors?.unregister(_flushKey, ifCurrent: _flush);
     _focus.removeListener(_onFocusChange);
+    // Unmounting without a blur (e.g. switching inspector tabs): commit
+    // the typed value, but not now - the tree is locked while unmounting.
+    if (_dirty && widget.enabled) {
+      final value = _valueOf(_controller.text);
+      final commit = widget.onCommit;
+      final app = _app;
+      final session = app?.session;
+      if (value != null) {
+        scheduleMicrotask(() {
+          if (app != null && !identical(app.session, session)) return;
+          commit(value);
+        });
+      }
+    }
+    _dirty = false;
     _focus.dispose();
     _controller.dispose();
     super.dispose();
@@ -148,27 +167,55 @@ class _NumberFieldState extends State<NumberField> {
     if (_dirty) _commitText(_controller.text);
   }
 
-  double _clamp(double v) {
+  /// [v] clamped to [NumberField.min]..[NumberField.max] and rounded to
+  /// [NumberField.decimals] (the value the field displays).
+  double _normalize(double v) {
     var out = v;
     if (widget.min != null && out < widget.min!) out = widget.min!;
     if (widget.max != null && out > widget.max!) out = widget.max!;
-    return out;
+    final d = widget.decimals.clamp(0, 10);
+    final rounded = double.parse(out.toStringAsFixed(d));
+    // Rounding must not leave the range (e.g. min 0.25 with 0 decimals).
+    if ((widget.min != null && rounded < widget.min!) ||
+        (widget.max != null && rounded > widget.max!)) {
+      return out;
+    }
+    return rounded;
+  }
+
+  /// The value [raw] commits, or null when it is rejected.
+  double? _valueOf(String raw) {
+    final parsed = parseInspectorNumber(raw, suffix: widget.suffix);
+    if (parsed == null || (widget.rejectNonPositive && parsed <= 0)) {
+      return null;
+    }
+    return _normalize(parsed);
   }
 
   void _commitText(String raw) {
     _dirty = false;
-    final parsed = parseInspectorNumber(raw, suffix: widget.suffix);
-    if (parsed == null || (widget.rejectNonPositive && parsed <= 0)) {
+    final value = _valueOf(raw);
+    if (value == null) {
       _syncText();
       return;
     }
-    final clamped = _clamp(parsed);
-    final text = formatInspectorNumber(clamped, decimals: widget.decimals);
+    _commit(value);
+  }
+
+  /// Shows [value], hands it to [NumberField.onCommit], then shows the value
+  /// the field is given back after the next frame (the store may refuse or
+  /// adjust the write without rebuilding the field with a new value).
+  void _commit(double value) {
+    final text = formatInspectorNumber(value, decimals: widget.decimals);
     _controller.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
-    widget.onCommit(clamped);
+    widget.onCommit(value);
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_dirty) _syncText();
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -186,20 +233,19 @@ class _NumberFieldState extends State<NumberField> {
         key != LogicalKeyboardKey.arrowDown) {
       return KeyEventResult.ignored;
     }
+    // A mixed or blank field has no common value to step from: stepping
+    // from 0 would collapse every object to the same value. Typed text is
+    // a value, though.
+    final blank = widget.mixed || widget.value == null;
+    final double? base = _dirty || !blank
+        ? parseInspectorNumber(_controller.text, suffix: widget.suffix) ??
+              (blank ? null : widget.value)
+        : null;
+    if (base == null) return KeyEventResult.handled;
     final dir = key == LogicalKeyboardKey.arrowUp ? 1.0 : -1.0;
     final step = HardwareKeyboard.instance.isShiftPressed ? 10.0 : 1.0;
-    final base =
-        parseInspectorNumber(_controller.text, suffix: widget.suffix) ??
-        widget.value ??
-        0.0;
-    final next = _clamp(base + dir * step);
     _dirty = false;
-    final text = formatInspectorNumber(next, decimals: widget.decimals);
-    _controller.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-    widget.onCommit(next);
+    _commit(_normalize(base + dir * step));
     return KeyEventResult.handled;
   }
 
