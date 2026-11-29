@@ -14,7 +14,10 @@ import '../../document/object_commands.dart';
 import '../../document/selection.dart';
 import '../../shell/canvas/slide_view.dart';
 import '../canvas_controller.dart';
+import '../geometry_math.dart';
 import '../media_images.dart';
+import '../text_edit/text_edit_session.dart';
+import '../text_edit/text_editor_overlay.dart';
 import 'click_counter.dart';
 import 'guides_overlay.dart';
 import '../selection_frame.dart';
@@ -69,13 +72,24 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   int? _pointer;
   MouseCursor _cursor = SystemMouseCursors.basic;
 
+  /// The open in-place text editor, or null.
+  TextEditSession? _edit;
+  EditorStart _editStart = const StartAtEnd();
+
+  /// Set just before asking the controller to edit: how the editor opens
+  /// and whether it is a just-inserted text box.
+  EditorStart? _nextStart;
+  bool _nextFresh = false;
+
   CanvasController _newController() =>
-      CanvasController(session: widget.session, scale: () => widget.scale);
+      CanvasController(session: widget.session, scale: () => widget.scale)
+        ..addListener(_syncEdit);
 
   @override
   void initState() {
     super.initState();
     _focus.addListener(_onFocus);
+    widget.session.addListener(_onSession);
   }
 
   @override
@@ -85,6 +99,11 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
     if (!identical(app, _app)) {
       _app?.removeListener(_onApp);
       _app = app..addListener(_onApp);
+      if (app.pendingTextEdit != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _takeEditRequest();
+        });
+      }
     }
   }
 
@@ -92,15 +111,23 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   void didUpdateWidget(CanvasInteraction old) {
     super.didUpdateWidget(old);
     if (!identical(old.session, widget.session)) {
+      // The old session was flushed before the swap; nothing to write.
+      _closeEditLater(commit: false);
+      old.session.removeListener(_onSession);
+      widget.session.addListener(_onSession);
       _controller.dispose();
       _controller = _newController();
       _pointer = null;
       _clicks.reset();
+    } else if (_edit != null && _edit!.slide != widget.slide.id) {
+      _closeEditLater(commit: true);
     }
   }
 
   @override
   void dispose() {
+    widget.session.removeListener(_onSession);
+    _closeEditLater(commit: true);
     _app?.removeListener(_onApp);
     _focus.removeListener(_onFocus);
     final app = _app;
@@ -125,7 +152,153 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
 
   void _onApp() {
     final app = _app!;
-    if (app.modalOpen || !identical(app.session, widget.session)) _cancel();
+    if (!identical(app.session, widget.session)) {
+      _cancel();
+      // Swapped out: the session was flushed first; discard.
+      _closeEdit(commit: false);
+      return;
+    }
+    if (app.modalOpen) _cancel();
+    if (app.pendingTextEdit != null) _takeEditRequest();
+  }
+
+  // ----------------------------------------------------------- text editing
+
+  /// Opens the editor a command asked for (Insert Text Box) when its object
+  /// is on this canvas's slide.
+  void _takeEditRequest() {
+    final app = _app;
+    final id = app?.pendingTextEdit;
+    if (app == null || id == null || _blocked) return;
+    final l = core.locateObject(widget.session.presentation, id);
+    if (l == null || l.slide?.id != widget.slide.id) return;
+    final r = app.takeTextEditRequest()!;
+    _beginEdit(
+      r.object,
+      r.selectAll ? const StartSelectAll() : const StartAtEnd(),
+      fresh: r.selectAll,
+    );
+  }
+
+  bool _beginEdit(core.ObjectId id, EditorStart start, {bool fresh = false}) {
+    _nextStart = start;
+    _nextFresh = fresh;
+    try {
+      return _controller.beginTextEdit(id);
+    } finally {
+      _nextStart = null;
+      _nextFresh = false;
+    }
+  }
+
+  /// Opens or closes the editor to match the controller's editingObject.
+  void _syncEdit() {
+    final want = _controller.editingObject;
+    if (_edit?.object == want) return;
+    if (_edit != null) _closeEdit(commit: true);
+    if (want == null || _app == null) return;
+    final l = core.locateObject(widget.session.presentation, want);
+    if (l == null || l.slide?.id != widget.slide.id) {
+      // Not on this canvas's slide (yet): nothing to edit here.
+      _controller.endTextEdit();
+      return;
+    }
+    final e = _edit = TextEditSession(
+      session: widget.session,
+      object: want,
+      slide: widget.slide.id,
+      fresh: _nextFresh,
+    );
+    // Without an explicit start it was a double click: the word under it.
+    final down = _lastDown;
+    _editStart =
+        _nextStart ?? (down == null ? const StartAtEnd() : StartAtPoint(down));
+    applyEditorStart(e.controller, _editStart);
+    e.focusNode.addListener(_onEditFocus);
+    _app!
+      ..editors.register(kCanvasTextEditorKey, _flushEdit)
+      ..textEdit = e;
+    setState(() {});
+  }
+
+  void _flushEdit() => _edit?.commit();
+
+  /// Blur commits (once: an unchanged text writes nothing); the editor
+  /// stays open.
+  void _onEditFocus() {
+    final e = _edit;
+    if (e != null && !e.focusNode.hasFocus) e.commit();
+  }
+
+  /// Ends editing: commits (or discards) and removes the editor.
+  void _closeEdit({required bool commit, bool refocus = false}) {
+    final e = _edit;
+    if (e == null) return;
+    _edit = null;
+    e.focusNode.removeListener(_onEditFocus);
+    final app = _app;
+    app?.editors.unregister(kCanvasTextEditorKey, ifCurrent: _flushEdit);
+    final hadFocus = e.focusNode.hasFocus;
+    if (commit) {
+      e.commit(ending: true);
+    } else {
+      e.discard();
+    }
+    if (app != null && identical(app.textEdit, e)) app.textEdit = null;
+    if (_controller.editingObject == e.object) _controller.endTextEdit();
+    if (refocus || hadFocus) _focus.requestFocus();
+    if (mounted) setState(() {});
+    // The editor widget still holds the controller until the next frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => e.dispose());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// [_closeEdit] for when the tree is locked (build, unmount): the commit
+  /// and the app-state change wait for a microtask, with the session and
+  /// object captured; a replaced session or vanished object writes nothing.
+  void _closeEditLater({required bool commit}) {
+    final e = _edit;
+    if (e == null) return;
+    _edit = null;
+    e.focusNode.removeListener(_onEditFocus);
+    final app = _app;
+    app?.editors.unregister(kCanvasTextEditorKey, ifCurrent: _flushEdit);
+    if (!commit) e.discard();
+    e.commitLater(() => app == null || identical(app.session, e.session));
+    scheduleMicrotask(() {
+      try {
+        if (app != null && identical(app.textEdit, e)) app.textEdit = null;
+      } on Object {
+        // The app state went away too.
+      }
+    });
+    if (_controller.editingObject == e.object) {
+      scheduleMicrotask(_controller.endTextEdit);
+    }
+  }
+
+  /// Follows the document while editing: the object gone (undo of its
+  /// insertion, a remote delete) discards the editor; another selection
+  /// (a click elsewhere, a slide switch) commits and ends it; otherwise a
+  /// store change to the text reaches the editor unless the user has typed.
+  void _onSession() {
+    final e = _edit;
+    if (e == null) return;
+    if (!e.alive) {
+      _closeEdit(commit: false);
+      return;
+    }
+    final sel = widget.session.selection;
+    final same =
+        sel is ObjectSelection &&
+        sel.slide == e.slide &&
+        sel.objects.length == 1 &&
+        sel.objects.contains(e.object);
+    if (!same) {
+      _closeEdit(commit: true);
+      return;
+    }
+    e.syncFromStore();
   }
 
   // ----------------------------------------------------------------- input
@@ -150,8 +323,22 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
         !identical(app.session, widget.session);
   }
 
+  Offset? _lastDown;
+
   void _onDown(PointerDownEvent e) {
     if (_blocked || e.buttons != kPrimaryButton) return;
+    final edit = _edit;
+    if (edit != null) {
+      final g = edit.liveGeometry;
+      if (g != null && hitObject(g, _slidePoint(e.localPosition))) {
+        // The editor places the caret itself.
+        _clicks.reset();
+        return;
+      }
+      // A click outside commits and ends editing, then acts as usual.
+      _closeEdit(commit: true);
+    }
+    _lastDown = e.position;
     _focus.requestFocus();
     if (_pointer != null) _controller.cancel();
     _pointer = e.pointer;
@@ -228,6 +415,11 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
     final key = e.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
       if (e is! KeyDownEvent) return KeyEventResult.ignored;
+      if (_edit != null) {
+        // Esc ends editing (committing); the object stays selected.
+        _closeEdit(commit: true, refocus: true);
+        return KeyEventResult.handled;
+      }
       if (_controller.gesture is! IdleGesture) {
         _cancel();
         return KeyEventResult.handled;
@@ -235,6 +427,21 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
       final s = widget.session;
       if (s.selection is ObjectSelection && _app?.textEdit == null) {
         s.select(SlideSelection([widget.slide.id]));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        e is KeyDownEvent &&
+        _edit == null &&
+        identical(primaryFocus, _focus) &&
+        !_blocked &&
+        _controller.gesture is IdleGesture) {
+      final sel = widget.session.selection;
+      if (sel is ObjectSelection &&
+          sel.objects.length == 1 &&
+          _beginEdit(sel.objects.single, const StartAtEnd())) {
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -257,6 +464,15 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   }
 
   // ----------------------------------------------------------------- build
+
+  /// The gesture preview, plus the live (auto-grown) box of the edited text
+  /// box so its fill and stroke follow the editor.
+  Map<core.ObjectId, core.Geometry> _overrides() {
+    final e = _edit;
+    final g = e?.liveGeometry;
+    if (e == null || g == null) return _controller.preview;
+    return {..._controller.preview, e.object: g};
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -284,14 +500,18 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
                   decoration: widget.decoration ?? const BoxDecoration(),
                   // Only the slide rebuilds as the preview changes.
                   child: ListenableBuilder(
-                    listenable: _controller,
+                    listenable: Listenable.merge([
+                      _controller,
+                      _edit?.controller,
+                    ]),
                     builder: (context, _) => SlideView(
                       slide: widget.slide,
                       slideSize: widget.slideSize,
                       scale: scale,
                       media: widget.media,
                       images: widget.images,
-                      overrides: _controller.preview,
+                      overrides: _overrides(),
+                      hiddenText: _edit?.object,
                     ),
                   ),
                 ),
@@ -320,6 +540,16 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
                     ),
                   ),
                 ),
+                if (_edit case final edit?)
+                  Positioned.fill(
+                    child: TextEditorOverlay(
+                      key: ObjectKey(edit),
+                      edit: edit,
+                      scale: scale,
+                      slideSize: widget.slideSize,
+                      start: _editStart,
+                    ),
+                  ),
               ],
             ),
           ),

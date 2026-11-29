@@ -333,6 +333,50 @@ final class CanvasController extends ChangeNotifier {
     return !_pathLocked(path, i);
   }
 
+  core.ObjectId? _editing;
+
+  /// The text box or shape whose text is being edited in place, or null.
+  /// Set by a double click on one ([pointerDown] with `clickCount: 2`) or
+  /// [beginTextEdit]; cleared by [endTextEdit]. Listeners are notified.
+  core.ObjectId? get editingObject => _editing;
+
+  /// Whether [id] can be edited in place: a live text box or shape on the
+  /// focused slide, not effectively locked.
+  bool canEditText(core.ObjectId id) {
+    final l = core.locateObject(session.presentation, id);
+    if (l == null || l.slide == null || l.slide!.id != session.focusedSlide) {
+      return false;
+    }
+    final o = l.object.object;
+    if (o is! core.Textbox && o is! core.ShapeObject) return false;
+    return !o.locked && !l.ancestors.any((a) => a.object.locked);
+  }
+
+  /// Starts editing [id] (selecting it alone); false when it cannot be
+  /// edited. A running gesture is cancelled.
+  bool beginTextEdit(core.ObjectId id) {
+    if (_disposed || !canEditText(id)) return false;
+    final slide = session.focusedSlide!;
+    final sel = session.selection;
+    if (!(sel is ObjectSelection &&
+        sel.slide == slide &&
+        sel.objects.length == 1 &&
+        sel.objects.contains(id))) {
+      session.select(ObjectSelection(slide, {id}));
+    }
+    if (_editing == id) return true;
+    _editing = id;
+    notifyListeners();
+    return true;
+  }
+
+  /// Ends in-place editing (the editor itself commits or discards).
+  void endTextEdit() {
+    if (_disposed || _editing == null) return;
+    _editing = null;
+    notifyListeners();
+  }
+
   void pointerDown(Offset slidePoint, Modifiers m, {int clickCount = 1}) {
     if (_disposed) return;
     if (_gesture is! IdleGesture) cancel();
@@ -356,6 +400,15 @@ final class CanvasController extends ChangeNotifier {
     final i = _targetIndex(slide.id, path, clickCount);
     final target = path[i].id;
     final movable = !_pathLocked(path, i);
+    // A double click on a text box or shape edits its text; the rest of
+    // the press does nothing.
+    if (clickCount == 2 &&
+        !m.extend &&
+        path[i].object is! core.Group &&
+        beginTextEdit(target)) {
+      _gesture = InertGesture(session.revision);
+      return;
+    }
     core.ObjectId? collapseTo;
     var selected = true;
     if (m.extend) {
@@ -450,6 +503,7 @@ final class CanvasController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
+    _editing = null;
     _gesture = const IdleGesture();
     _preview = const {};
     _guides = const [];
