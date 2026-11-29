@@ -191,6 +191,106 @@ void main() {
     expect(_copy(presentationToSnapshot(projected)), expected);
   });
 
+  group('unknown keys that look like store keys', () {
+    /// Loads [json] through the store (seed, then project) and saves it.
+    Map<String, Object?> throughStore(Map<String, Object?> json) {
+      final editor = DocumentEditor(DocStore(), LamportClock('A'));
+      editor.transact(
+        'Import',
+        (tx) => seedPresentation(tx, presentationFromSnapshot(json)),
+      );
+      return _copy(presentationToSnapshot(projectPresentation(editor.store)));
+    }
+
+    test(r'slide unknown $deleted and $position do not delete or move', () {
+      final json = _copy(presentationToSnapshot(fullPresentation()));
+      _slide(json, 0)[r'$deleted'] = true;
+      _slide(json, 0)[r'$position'] = {
+        'parent': kPresentationId,
+        'list': ListName.slides,
+        'key': 'zzzz',
+      };
+      _slide(json, 1)[r'$deleted'] = true;
+      final expected = _copy(json);
+
+      final saved = throughStore(json);
+      expect(
+        [for (final s in saved['slides']! as List) (s as Map)['id']],
+        ['slide-1', 'slide-2', 'slide-3'],
+      );
+      expect(_slide(saved, 0)[r'$deleted'], true);
+      expect(_slide(saved, 0)[r'$position'], {
+        'parent': kPresentationId,
+        'list': ListName.slides,
+        'key': 'zzzz',
+      });
+      expect(saved, expected);
+    });
+
+    test('canvas unknown slide-object and geometry keys change nothing', () {
+      final json = _copy(presentationToSnapshot(fullPresentation()));
+      final slideObject = _object(_slide(json, 0), 2);
+      final shape =
+          (slideObject['object']! as Map)['shape']! as Map<String, Object?>;
+      shape['source_kind'] = 'placeholder';
+      shape['is_visible'] = false;
+      shape['slide_object_ext'] = {'build_in': 'wipe'};
+      shape['rotation'] = 90;
+      final expected = _copy(json);
+
+      final saved = throughStore(json);
+      final savedObject = _object(_slide(saved, 0), 2);
+      expect(savedObject['source_kind'], slideObject['source_kind']);
+      expect(savedObject['is_visible'], slideObject['is_visible']);
+      final savedShape = (savedObject['object']! as Map)['shape']! as Map;
+      expect((savedShape['geometry']! as Map)['rotation'], -30);
+      expect(savedShape['rotation'], 90);
+      expect(saved, expected);
+      final loaded = presentationFromSnapshot(saved);
+      final o = loaded.slides[0].contents[2];
+      expect(o.sourceKind, SourceKind.user);
+      expect(o.isVisible, isTrue);
+      expect(o.unknown, fullPresentation().slides[0].contents[2].unknown);
+      expect(o.object.geometry.rotation, -30);
+    });
+
+    test('presentation unknown theme_ext does not become theme content', () {
+      final json = _copy(presentationToSnapshot(fullPresentation()));
+      json['theme_ext'] = {'variant': 'dark'};
+      final expected = _copy(json);
+
+      final saved = throughStore(json);
+      expect(saved['theme'], {
+        'type_identifier': '${_prefix}theme',
+        'name': 'Gradient',
+      });
+      expect(saved['theme_ext'], {'variant': 'dark'});
+      expect(saved, expected);
+    });
+
+    test('unknown keys are stored with the u: prefix', () {
+      final json = _copy(presentationToSnapshot(fullPresentation()));
+      json['theme_ext'] = 1;
+      _slide(json, 0)[r'$deleted'] = true;
+      ((_object(_slide(json, 0), 2)['object']! as Map)['shape']!
+              as Map)['rotation'] =
+          90;
+      final editor = DocumentEditor(DocStore(), LamportClock('A'));
+      editor.transact(
+        'Import',
+        (tx) => seedPresentation(tx, presentationFromSnapshot(json)),
+      );
+      final store = editor.store;
+      expect(kUnknownPrefix, 'u:');
+      expect(store.valueOf(kPresentationId, 'u:theme_ext'), 1);
+      expect(store.valueOf(kPresentationId, Prop.themeExt), isNull);
+      expect(store.valueOf('slide-1', r'u:$deleted'), true);
+      expect(store.node('slide-1')!.deleted, isFalse);
+      expect(store.valueOf('slide-1-shape', 'u:rotation'), 90);
+      expect(store.valueOf('slide-1-shape', Prop.rotation), -30);
+    });
+  });
+
   test('missing type identifiers are accepted on read', () {
     // A hand-written file may omit them; the position decides the type.
     final plain = _copy(fullPresentation().toJson());

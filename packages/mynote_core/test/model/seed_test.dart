@@ -64,7 +64,8 @@ void main() {
     expect(store.node('slide-1-body')!.props[Prop.stroke], 'empty');
     expect(store.node('slide-1-image')!.props[Prop.shadow], 'none');
     expect(store.node('slide-1-title')!.props[Prop.placeholderType], 'title');
-    expect(store.node('slide-1-title')!.props['future_glow'], {'radius': 3});
+    expect(store.node('slide-1-title')!.props['u:future_glow'], {'radius': 3});
+    expect(store.node('slide-1-title')!.props, isNot(contains('future_glow')));
     expect(store.children('slide-1-group', ListName.children), [
       'group-shape',
       'group-inner',

@@ -9,10 +9,13 @@ import 'values.dart';
 /// node [kPresentationId] (a store without it projects an empty default
 /// presentation).
 ///
-/// Absent props take their documented defaults. Props the projection does
-/// not recognise, and recognised props whose value is malformed (kept raw
-/// under their own key, the field taking its default), go into the owning
-/// model object's `unknown`, so seeding the result writes them back.
+/// Absent props take their documented defaults. Props with the
+/// [kUnknownPrefix] go into the owning model object's `unknown` without the
+/// prefix. Unprefixed props the projection does not recognise (say, written
+/// by a newer client), and recognised props whose value is malformed (kept
+/// raw under their own key, the field taking its default), also go into
+/// `unknown`; a prefixed entry wins over an unprefixed one with the same
+/// key. Seeding the result writes them all back under the prefix.
 /// `geometry_ext` and `slide_object_ext` become [Geometry.unknown] and
 /// [SlideObject.unknown].
 /// Deleted nodes are skipped. Nodes of unknown type under `layouts` or
@@ -47,7 +50,7 @@ Presentation projectPresentation(DocStore store) {
         if (store.node(id)! case final n when n.type == NodeType.slide)
           _slide(store, n),
     ],
-    unknown: r.unknown,
+    unknown: _unknown(r),
   );
 }
 
@@ -60,7 +63,7 @@ SlideLayout _layout(DocStore store, NodeView node) {
     name: name,
     background: background,
     contents: _objects(store, node.id, ListName.contents),
-    unknown: r.unknown,
+    unknown: _unknown(r),
   );
 }
 
@@ -77,7 +80,7 @@ Slide _slide(DocStore store, NodeView node) {
     background: background,
     presenterNotes: notes,
     contents: _objects(store, node.id, ListName.contents),
-    unknown: r.unknown,
+    unknown: _unknown(r),
   );
 }
 
@@ -113,7 +116,7 @@ SlideObject _object(DocStore store, NodeView node) {
     // `unknown_raw`; for nodes written some other way, keep every other prop.
     final raw = node.props.containsKey(Prop.unknownRaw)
         ? node.props[Prop.unknownRaw]
-        : r.unknown;
+        : _unknown(r);
     return slideObject(UnknownObject(variant: node.type, raw: raw));
   }
   final (position, positionUnknown) =
@@ -146,7 +149,7 @@ SlideObject _object(DocStore store, NodeView node) {
         text: text,
         fill: fill,
         stroke: stroke,
-        unknown: r.unknown,
+        unknown: _unknown(r),
       );
     case NodeType.shape:
       final path =
@@ -167,7 +170,7 @@ SlideObject _object(DocStore store, NodeView node) {
         shadow: shadow,
         text: text,
         presetIdentifier: presetIdentifier,
-        unknown: r.unknown,
+        unknown: _unknown(r),
       );
     case NodeType.image:
       // shortcut: an image without a resource projects with an empty
@@ -187,7 +190,7 @@ SlideObject _object(DocStore store, NodeView node) {
         stroke: stroke,
         shadow: shadow,
         description: description,
-        unknown: r.unknown,
+        unknown: _unknown(r),
       );
     case NodeType.group:
       object = Group(
@@ -195,7 +198,7 @@ SlideObject _object(DocStore store, NodeView node) {
         opacity: opacity,
         locked: locked,
         children: _objects(store, node.id, ListName.children),
-        unknown: r.unknown,
+        unknown: _unknown(r),
       );
     default:
       throw StateError('unreachable: ${node.type}');
@@ -209,3 +212,16 @@ const _canvasTypes = {
   NodeType.image,
   NodeType.group,
 };
+
+/// The unconsumed props of [r] as a model `unknown` map: unprefixed keys as
+/// they are, then [kUnknownPrefix]ed keys without the prefix.
+Map<String, Object?> _unknown(PropReader r) {
+  final rest = r.unknown;
+  return {
+    for (final MapEntry(:key, :value) in rest.entries)
+      if (!key.startsWith(kUnknownPrefix)) key: value,
+    for (final MapEntry(:key, :value) in rest.entries)
+      if (key.startsWith(kUnknownPrefix))
+        key.substring(kUnknownPrefix.length): value,
+  };
+}

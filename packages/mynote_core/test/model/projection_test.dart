@@ -190,6 +190,25 @@ void main() {
     });
   });
 
+  test('u:-prefixed props project into .unknown without the prefix', () {
+    final editor = newEditor();
+    editor.transact('Build', (tx) {
+      final slide = addDeckWithSlide(tx);
+      tx.create(
+        NodeType.group,
+        parent: slide,
+        list: ListName.contents,
+        props: {'u:rotation': 90, 'u:u:x': 1, 'future': 2},
+      );
+      tx.set(slide, r'u:$deleted', true);
+    });
+    final p = projectPresentation(editor.store);
+    expect(p.slides.single.unknown, {r'$deleted': true});
+    final object = p.slides.single.contents.single.object;
+    expect(object.geometry.rotation, 0);
+    expect(object.unknown, {'rotation': 90, 'u:x': 1, 'future': 2});
+  });
+
   test('malformed known props are kept in .unknown instead of throwing', () {
     final editor = newEditor();
     editor.transact('Build', (tx) {
@@ -246,18 +265,21 @@ void main() {
       Prop.position: [1, 2],
     });
 
+    // Seeding writes the defaults under the known keys and keeps the raw
+    // values under the unknown prefix.
     final copy = newEditor();
     copy.transact('Import', (tx) => seedPresentation(tx, projected));
     final node = copy.store.node(textbox)!;
-    expect(node.props[Prop.opacity], 'x');
-    expect(node.props[Prop.text], 5);
-    expect(node.props[Prop.isVisible], 'yes');
-    expect(node.props[Prop.position], [1, 2]);
+    expect(node.props[Prop.opacity], 1.0);
+    expect(node.props['u:${Prop.opacity}'], 'x');
+    expect(node.props['u:${Prop.text}'], 5);
+    expect(node.props['u:${Prop.isVisible}'], 'yes');
+    expect(node.props['u:${Prop.position}'], [1, 2]);
     expect(
-      copy.store.valueOf(projected.slides.single.id, Prop.isSkipped),
+      copy.store.valueOf(projected.slides.single.id, 'u:${Prop.isSkipped}'),
       'maybe',
     );
-    expect(copy.store.valueOf(kPresentationId, Prop.slideSize), 'huge');
+    expect(copy.store.valueOf(kPresentationId, 'u:${Prop.slideSize}'), 'huge');
     expect(projectPresentation(copy.store), projected);
   });
 

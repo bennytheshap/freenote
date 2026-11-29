@@ -7,9 +7,9 @@ import 'values.dart';
 /// Writes [p] into [tx] as nodes and props, keeping every object id.
 ///
 /// The root node gets the id [kPresentationId]. Null optional fields are not
-/// written. Each object's `unknown` entries are written as props after its
-/// known fields, so a raw value kept under a known key wins over the
-/// field's default. [Geometry.unknown] and [SlideObject.unknown] go into the
+/// written. Each object's `unknown` entries are written as props with the
+/// [kUnknownPrefix] (`u:<key>`), so they never collide with known or
+/// reserved props. [Geometry.unknown] and [SlideObject.unknown] go into the
 /// `geometry_ext` and `slide_object_ext` registers when non-empty. An
 /// [UnknownObject] becomes a node whose type is its variant, with its slide
 /// object props and [UnknownObject.raw] in the `unknown_raw` register.
@@ -24,7 +24,7 @@ void seedPresentation(TxBuilder tx, Presentation p) {
       Prop.themeName: p.themeName,
       if (p.themeUnknown.isNotEmpty) Prop.themeExt: p.themeUnknown,
       Prop.stylesheet: p.stylesheet,
-      ...p.unknown,
+      ..._prefixed(p.unknown),
     },
   );
   for (final layout in p.layouts) {
@@ -36,7 +36,7 @@ void seedPresentation(TxBuilder tx, Presentation p) {
       props: {
         Prop.name: layout.name,
         Prop.background: ?layout.background?.toJson(),
-        ...layout.unknown,
+        ..._prefixed(layout.unknown),
       },
     );
     _seedObjects(tx, layout.id, ListName.contents, layout.contents);
@@ -52,7 +52,7 @@ void seedPresentation(TxBuilder tx, Presentation p) {
         Prop.isSkipped: slide.isSkipped,
         Prop.background: ?slide.background?.toJson(),
         Prop.presenterNotes: ?slide.presenterNotes?.toJson(),
-        ...slide.unknown,
+        ..._prefixed(slide.unknown),
       },
     );
     _seedObjects(tx, slide.id, ListName.contents, slide.contents);
@@ -138,9 +138,15 @@ void _seedObjects(
         Prop.locked: c.locked,
         if (c.geometry.unknown.isNotEmpty) Prop.geometryExt: c.geometry.unknown,
         ...specific,
-        ...c.unknown,
+        ..._prefixed(c.unknown),
       },
     );
     if (c is Group) _seedObjects(tx, o.id, ListName.children, c.children);
   }
 }
+
+/// [unknown] with every key prefixed by [kUnknownPrefix].
+Map<String, Object?> _prefixed(Map<String, Object?> unknown) => {
+  for (final MapEntry(:key, :value) in unknown.entries)
+    '$kUnknownPrefix$key': value,
+};

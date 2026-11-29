@@ -1,12 +1,17 @@
 /// Store layout of a presentation: node types, list names and prop keys.
 ///
-/// Every model object's `unknown` is written back as props of its node; a
-/// raw value under a known key there wins over the field's default.
+/// Every model object's `unknown` is written back as props of its node,
+/// each key prefixed with [kUnknownPrefix].
 /// Nested values (fill, stroke, shadow, text, path, resource, …) are stored
 /// as single registers holding the value class's `toJson()` shape.
 library;
 
 import 'values.dart';
+
+/// Prefix of every store prop that holds an entry of a model object's
+/// `unknown` map: unknown key `k` is stored as `u:k`, so it can never
+/// collide with a known prop or a reserved key such as `$deleted`.
+const kUnknownPrefix = 'u:';
 
 /// The id of the root `presentation` node.
 const kPresentationId = 'presentation';
