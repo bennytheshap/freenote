@@ -14,6 +14,13 @@ DocumentSession threeSlides() {
   return s;
 }
 
+final _geo = Geometry(position: (x: 0, y: 0), size: (width: 10, height: 10));
+
+SlideObject box(ObjectId id) => SlideObject(
+  id: id,
+  object: ShapeObject(geometry: _geo, path: ShapePath('rectangle', const {})),
+);
+
 void deleteSlide(DocumentSession s, ObjectId id) =>
     s.edit('Delete Slide', (tx) => tx.delete(id));
 
@@ -139,12 +146,55 @@ void main() {
     expect(s.selection, SlideSelection([ids[1]]));
   });
 
-  test('ObjectSelection on a live slide is kept', () {
+  test('ObjectSelection on a live slide with live objects is kept', () {
     final s = threeSlides();
     final id = s.presentation.slides[0].id;
-    s.select(ObjectSelection(id, {'o'}));
+    late ObjectId o;
+    s.edit('Add', (tx) => o = seedObject(tx, id, ListName.contents, box('')));
+    s.select(ObjectSelection(id, {o}));
     s.edit('Skip', (tx) => tx.set(id, Prop.isSkipped, true));
-    expect(s.selection, isA<ObjectSelection>());
+    expect(s.selection, ObjectSelection(id, {o}));
+  });
+
+  test('ObjectSelection drops missing, deleted and off-slide ids', () {
+    final s = threeSlides();
+    final [a, b, _] = [for (final sl in s.presentation.slides) sl.id];
+    late ObjectId x, y, z;
+    s.edit('Add', (tx) {
+      x = seedObject(tx, a, ListName.contents, box(''));
+      y = seedObject(tx, a, ListName.contents, box(''));
+      z = seedObject(tx, b, ListName.contents, box(''));
+    });
+    s.select(ObjectSelection(a, {x, y, z, 'missing'}));
+    s.edit('Delete', (tx) => tx.delete(y));
+    expect(s.selection, ObjectSelection(a, {x}));
+    s.edit('Delete', (tx) => tx.delete(x));
+    expect(s.selection, SlideSelection([a]));
+    // Undo brings x back but does not reselect it.
+    s.undoLast();
+    expect(s.selection, SlideSelection([a]));
+  });
+
+  test('ObjectSelection pruning sees objects inside groups', () {
+    final s = threeSlides();
+    final a = s.presentation.slides[0].id;
+    s.edit('Add', (tx) {
+      seedObject(
+        tx,
+        a,
+        ListName.contents,
+        SlideObject(
+          id: 'g',
+          object: Group(geometry: _geo, children: [box('c1'), box('c2')]),
+        ),
+        freshIds: false,
+      );
+    });
+    s.select(ObjectSelection(a, {'c1', 'c2'}));
+    s.edit('Delete', (tx) => tx.delete('c2'));
+    expect(s.selection, ObjectSelection(a, {'c1'}));
+    s.edit('Delete', (tx) => tx.delete('g'));
+    expect(s.selection, SlideSelection([a]));
   });
 
   test('constructor selects first slide; toDocument and media', () {

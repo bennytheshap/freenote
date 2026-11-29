@@ -1,3 +1,4 @@
+import 'package:freenote/canvas/geometry_math.dart';
 import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/selection.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -126,3 +127,48 @@ DocumentSession sessionWith(core.Presentation p) {
   if (p.slides.isNotEmpty) s.select(SlideSelection([p.slides.first.id]));
   return s;
 }
+
+/// A plain rectangle shape (red fill) with geometry [g].
+core.SlideObject rect(String id, core.Geometry g, {bool locked = false}) =>
+    slideObject(
+      id,
+      core.ShapeObject(
+        geometry: g,
+        locked: locked,
+        path: core.ShapePath('rectangle', const {}),
+        fill: core.ColorFill(rgb(1, 0, 0)),
+      ),
+    );
+
+/// A group of [children] (slide coordinates) whose geometry is their
+/// bounding box, per the group convention.
+core.SlideObject group(
+  String id,
+  List<core.SlideObject> children, {
+  bool locked = false,
+}) => slideObject(
+  id,
+  core.Group(
+    geometry: boundingGeometry([for (final c in children) c.object.geometry]),
+    locked: locked,
+    children: children,
+  ),
+);
+
+/// An object of a variant this version does not know (`chart`), at [g].
+core.SlideObject unknownObject(String id, core.Geometry g) => slideObject(
+  id,
+  core.UnknownObject(
+    variant: 'chart',
+    raw: {
+      'geometry': g.toJson(),
+      'series': [1, 2, 3],
+    },
+  ),
+);
+
+/// One slide `s1` (1920x1080) holding [contents].
+core.Presentation oneSlide(List<core.SlideObject> contents) =>
+    core.Presentation(
+      slides: [core.Slide(id: 's1', contents: contents)],
+    );

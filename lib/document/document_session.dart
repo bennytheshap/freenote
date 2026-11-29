@@ -230,8 +230,21 @@ final class DocumentSession extends ChangeNotifier {
                   focus: kept.contains(focus) ? focus : null,
                 );
         }
-      case ObjectSelection(:final slide):
-        if (!live.contains(slide)) next = _fallback(slides);
+      case ObjectSelection(:final slide, :final objects):
+        if (!live.contains(slide)) {
+          next = _fallback(slides);
+        } else {
+          // Drop objects that are gone or no longer on the slide.
+          final kept = {
+            for (final id in objects)
+              if (locateObject(_presentation, id)?.slide?.id == slide) id,
+          };
+          if (kept.length != objects.length) {
+            next = kept.isEmpty
+                ? SlideSelection([slide])
+                : ObjectSelection(slide, kept);
+          }
+        }
     }
     _selection = next;
     _focusIndex = _indexOf(next) ?? _focusIndex;
