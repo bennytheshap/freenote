@@ -174,9 +174,12 @@ double rotationFromPointer(
   return _normalizeDegrees(a);
 }
 
-/// Maps [child] when its enclosing box goes from [oldBox] to [newBox]:
-/// scales size and centre offset, rotates the centre about the new box centre
-/// by the rotation difference, and adds that difference to the child.
+/// Maps [child] when its enclosing box goes from [oldBox] to [newBox]: the
+/// child's centre offset is un-rotated by the old box rotation, scaled per
+/// axis along the box's own axes, then rotated by the new box rotation about
+/// the new centre; the child's rotation gains the rotation difference and its
+/// size scales per axis (a shear approximation for children rotated relative
+/// to the box).
 core.Geometry applyTransform(
   core.Geometry child,
   core.Geometry oldBox,
@@ -191,7 +194,8 @@ core.Geometry applyTransform(
       : 1.0;
   final delta = newBox.rotation - oldBox.rotation;
   final offset = objectCenter(child) - objectCenter(oldBox);
-  final mapped = _rotate(Offset(offset.dx * sx, offset.dy * sy), delta);
+  final local = _rotate(offset, -oldBox.rotation);
+  final mapped = _rotate(Offset(local.dx * sx, local.dy * sy), newBox.rotation);
   final c = objectCenter(newBox) + mapped;
   final nw = child.size.width * sx, nh = child.size.height * sy;
   return _with(

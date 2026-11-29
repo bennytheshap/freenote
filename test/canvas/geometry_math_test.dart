@@ -288,4 +288,67 @@ void main() {
     final e = boundingGeometry(const []);
     expect(e.size, (width: 0.0, height: 0.0));
   });
+
+  test('applyTransform scales along the old box axes (90 and 30 degrees)', () {
+    // Box 100x100 rotated 90, centre (50,50). Child centre sits at local
+    // offset (20,-10) along the box's own axes: slide offset (-10,-20).
+    final box90 = geo(0, 0, 100, 100, rotation: 90);
+    final child = geo(35, 25, 10, 10, rotation: 0);
+    expect(objectCenter(child), const Offset(40, 30));
+    final n90 = geo(100, 100, 200, 50, rotation: 90); // centre (200,125)
+    final r90 = applyTransform(child, box90, n90);
+    // Local offset scaled (x2, x0.5) = (40,-5) -> slide (-5,-40).
+    expect(objectCenter(r90), near(const Offset(195, 85)));
+    expect(r90.size.width, closeTo(20, 1e-9));
+    expect(r90.size.height, closeTo(5, 1e-9));
+    expect(r90.rotation, closeTo(0, 1e-9));
+
+    final c = math.cos(30 * math.pi / 180), s = math.sin(30 * math.pi / 180);
+    final box30 = geo(0, 0, 100, 100, rotation: 30);
+    // Child centre at local (20,-10): slide offset (20c-10s, -20s-10c).
+    final ch30 = geo(
+      50 + 20 * c - 10 * s - 5,
+      50 - 20 * s - 10 * c - 5,
+      10,
+      10,
+    );
+    final n30 = geo(100, 100, 200, 50, rotation: 30); // centre (200,125)
+    final r30 = applyTransform(ch30, box30, n30);
+    // Local (40,-5) -> slide (40c-5s, -40s-5c).
+    expect(
+      objectCenter(r30),
+      near(Offset(200 + 40 * c - 5 * s, 125 - 40 * s - 5 * c)),
+    );
+  });
+
+  test('group move translates every child by exactly the box delta', () {
+    final oldBox = geo(10, 20, 120, 80, rotation: 30);
+    final newBox = geo(55, -15, 120, 80, rotation: 30);
+    for (final child in [
+      geo(15, 25, 30, 10),
+      geo(60, 70, 20, 20, rotation: 40),
+    ]) {
+      final r = applyTransform(child, oldBox, newBox);
+      expect(r.position.x, closeTo(child.position.x + 45, 1e-9));
+      expect(r.position.y, closeTo(child.position.y - 35, 1e-9));
+      expect(r.size.width, closeTo(child.size.width, 1e-9));
+      expect(r.size.height, closeTo(child.size.height, 1e-9));
+      expect(r.rotation, closeTo(child.rotation, 1e-9));
+    }
+  });
+
+  test('topLeft and top handles on a rotated box keep the far side fixed', () {
+    final g = geo(10, 20, 100, 50, rotation: 30);
+    final cs = objectCorners(g);
+    final r = resizeByHandle(g, Handle.topLeft, const Offset(7, -12));
+    expect(objectCorners(r)[2], near(cs[2]));
+    expect(r.size.width, isNot(100));
+    final t = resizeByHandle(g, Handle.top, const Offset(-9, 14));
+    final mid = (cs[2] + cs[3]) / 2;
+    final tc = objectCorners(t);
+    expect(tc[2], near(cs[2]));
+    expect(tc[3], near(cs[3]));
+    expect((tc[2] + tc[3]) / 2, near(mid));
+    expect(t.size.width, closeTo(100, 1e-9));
+  });
 }
