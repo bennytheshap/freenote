@@ -205,6 +205,28 @@ maintain this when they move, resize or regroup. Readers MUST NOT apply a
 group's geometry (position, size, rotation or flip) to its children when
 drawing or hit testing.
 
+### Shape presets
+
+A shape's `path` is `{"preset": name, "params": {name: number}}`. Params are
+plain numbers; a missing param takes the preset's default and an unknown
+preset is drawn as `rectangle`. The core stores names and numbers only; the
+geometry lives in the renderer. Fractions are of the object's box (so they
+survive resizing); `corner_radius` is a fraction of the shorter side.
+
+| Preset | Params (default) |
+|---|---|
+| `rectangle`, `ellipse`, `triangle`, `right_triangle` | none |
+| `rounded_rectangle` | `corner_radius` 0.2 (0-0.5) |
+| `polygon` | `sides` 5 (3-12, integer) |
+| `star` | `points` 5 (3-12, integer), `inner_ratio` 0.45 (0.05-0.95) |
+| `arrow` | `head_ratio` 0.4 (0.05-0.95) |
+| `double_arrow` | `head_ratio` 0.3 (0.05-0.95), per head |
+| `callout` | `corner_radius` 0.1 (0-0.5), `tail_x` 0.25, `tail_y` 1.25 (tail tip, may lie outside the box) |
+| `line` | `x1` 0, `y1` 0, `x2` 1, `y2` 0 (end points), `start_end` 0, `end_end` 0 (0 none, 1 arrow, 2 circle, 3 square) |
+
+Out-of-range values are clamped by readers to the ranges above; non-finite
+values read as the default.
+
 ### Unknown keys: the `u:` prefix
 
 Keys a model object does not understand (its `unknown` map, for example a
