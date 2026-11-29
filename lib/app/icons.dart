@@ -22,7 +22,34 @@ abstract final class FreenoteIcons {
   static const IconData ungroup = LucideIcons.ungroup;
   static const IconData bringToFront = LucideIcons.bringToFront;
   static const IconData sendToBack = LucideIcons.sendToBack;
+  static const IconData bringForward = LucideIcons.arrowUp;
+  static const IconData sendBackward = LucideIcons.arrowDown;
   static const IconData lock = LucideIcons.lock;
+  static const IconData flipHorizontal = LucideIcons.flipHorizontal2;
+  static const IconData flipVertical = LucideIcons.flipVertical2;
+  static const IconData alignLeft = LucideIcons.alignStartVertical;
+  static const IconData alignCenterH = LucideIcons.alignCenterVertical;
+  static const IconData alignRight = LucideIcons.alignEndVertical;
+  static const IconData alignTop = LucideIcons.alignStartHorizontal;
+  static const IconData alignCenterV = LucideIcons.alignCenterHorizontal;
+  static const IconData alignBottom = LucideIcons.alignEndHorizontal;
+  static const IconData distributeH =
+      LucideIcons.alignHorizontalDistributeCenter;
+  static const IconData distributeV = LucideIcons.alignVerticalDistributeCenter;
+  static const IconData minus = LucideIcons.minus;
+  static const IconData plus = LucideIcons.plus;
+
+  // Text and Image inspector.
+  static const IconData bold = LucideIcons.bold;
+  static const IconData italic = LucideIcons.italic;
+  static const IconData underline = LucideIcons.underline;
+  static const IconData textAlignLeft = LucideIcons.textAlignStart;
+  static const IconData textAlignCenter = LucideIcons.textAlignCenter;
+  static const IconData textAlignRight = LucideIcons.textAlignEnd;
+  static const IconData textAlignJustify = LucideIcons.textAlignJustify;
+  static const IconData indentDecrease = LucideIcons.listIndentDecrease;
+  static const IconData indentIncrease = LucideIcons.listIndentIncrease;
+  static const IconData crop = LucideIcons.crop;
 
   // Shape presets.
   static const IconData shapeRectangle = LucideIcons.square;

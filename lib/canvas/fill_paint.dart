@@ -10,6 +10,13 @@ const kImagePlaceholder = Color(0xFFBDBDBD);
 Color uiColor(core.Color c) =>
     Color.from(alpha: c.alpha, red: c.red, green: c.green, blue: c.blue);
 
+core.Color coreColor(Color c) => core.Color(
+  c.r.clamp(0.0, 1.0),
+  c.g.clamp(0.0, 1.0),
+  c.b.clamp(0.0, 1.0),
+  c.a.clamp(0.0, 1.0),
+);
+
 /// A linear gradient across [rect]. [core.GradientFill.angle] is
 /// counter-clockwise degrees; 0 runs left to right. The gradient line passes
 /// through the centre and is long enough that the corners take the end

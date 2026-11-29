@@ -6,6 +6,7 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../app/app_state.dart';
 import '../../app/scope.dart';
 import '../../document/selection.dart';
+import 'arrange_panel.dart';
 import 'document_inspector.dart';
 import 'slide_inspector.dart';
 
@@ -83,9 +84,11 @@ class Inspector extends StatelessWidget {
         if (tabs.isEmpty) return const _Hint('Nothing selected.');
         return _TabbedPanel(
           tabs: tabs,
-          bodyFor: (tab) => tab == 'Slide' && session != null
-              ? SlideInspector(session: session)
-              : _Hint(tab),
+          bodyFor: (tab) => switch (tab) {
+            'Slide' when session != null => SlideInspector(session: session),
+            'Arrange' when session != null => ArrangePanel(session: session),
+            _ => _Hint(tab),
+          },
         );
       case InspectorMode.animate:
         return _TabbedPanel(

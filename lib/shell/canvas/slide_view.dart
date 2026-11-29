@@ -83,6 +83,8 @@ class SlideBackgroundPainter extends CustomPainter {
 
   static Color toUiColor(core.Color c) => uiColor(c);
 
+  static core.Color fromUiColor(Color c) => coreColor(c);
+
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
