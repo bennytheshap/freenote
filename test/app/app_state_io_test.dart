@@ -10,6 +10,8 @@ import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/slide_commands.dart';
 import 'package:freenote/shell/alerts.dart';
 import 'package:freenote_core/freenote_core.dart';
+// ignore: implementation_imports
+import 'package:freenote_core/src/format/atomic_write.dart' show writeFileVia;
 
 import '../support/fakes.dart';
 
@@ -61,15 +63,14 @@ void main() {
   }
 
   test('failed save keeps document dirty and file intact', () async {
-    final path = await makeFile('a.freenote');
-    final v1 = File(path).readAsBytesSync();
     final s = await savedSession('b.freenote');
-    File(path).writeAsBytesSync(v1);
+    final path = s.path!;
+    final before = File(path).readAsBytesSync();
     final app = makeApp(
       s,
-      write: (_, _) async => throw FileSystemException(
+      write: (p, _) async => throw FileSystemException(
         'x',
-        path,
+        p,
         const OSError('Read-only file system', 30),
       ),
     );
@@ -78,7 +79,31 @@ void main() {
     expect(alerts.errors.single.reason, 'Read-only file system');
     expect(alerts.errors.single.saving, isTrue);
     expect(s.isDirty, isTrue);
-    expect(File(path).readAsBytesSync(), v1);
+    expect(File(path).readAsBytesSync(), before);
+  });
+
+  test('a write that fails before the rename leaves the file intact and no '
+      'temp file behind', () async {
+    final s = await savedSession('b.freenote');
+    final path = s.path!;
+    final before = File(path).readAsBytesSync();
+    final app = makeApp(
+      s,
+      // The real atomic writer, failing after the temp file is fully
+      // written, just before it would replace the original.
+      write: (p, b) => writeFileVia(
+        p,
+        b,
+        beforeRename: (_) async =>
+            throw const FileSystemException('Disk full', ''),
+      ),
+    );
+    addSlide(s);
+    await app.save();
+    expect(alerts.errors.single.reason, 'Disk full');
+    expect(s.isDirty, isTrue);
+    expect(File(path).readAsBytesSync(), before);
+    expect(dir.listSync().map((e) => e.path.split('/').last), ['b.freenote']);
   });
 
   test('edits during save keep document dirty', () async {

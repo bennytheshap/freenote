@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:freenote_core/freenote_core.dart' show writeFileAtomically;
 import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -10,7 +11,9 @@ import 'app/app.dart';
 import 'app/app_state.dart';
 import 'app/scope.dart';
 import 'document/autosave.dart';
+import 'document/document_io.dart';
 import 'document/file_dialogs.dart';
+import 'document/mac_atomic_writer.dart';
 import 'document/mac_bookmark_store.dart';
 import 'document/recent_files.dart';
 import 'shell/alerts.dart';
@@ -58,6 +61,11 @@ Future<AppServices> createServices({
   );
   await recents.load();
   return AppServices(
+    // Sandboxed macOS can't create the sibling temp file the Dart writer
+    // uses next to a user-chosen document; the native writer can.
+    io: DocumentIo(
+      write: Platform.isMacOS ? MacAtomicWriter().write : writeFileAtomically,
+    ),
     dialogs: dialogs ?? const FileSelectorDialogs(),
     alerts: navigatorKey == null
         ? const SilentAlertPresenter()

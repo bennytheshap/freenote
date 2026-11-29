@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/app/app.dart';
 import 'package:freenote/app/app_state.dart';
 import 'package:freenote/commands/commands.dart';
+import 'package:freenote/document/mac_atomic_writer.dart';
 import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/main.dart' as app_main;
 import 'package:freenote/shell/toolbar.dart';
@@ -158,5 +159,28 @@ void main() {
     expect(FreenoteToolBar.titleFor(second), 'Untitled — Edited');
     expect(find.byType(MacosWindow), findsWidgets);
     second.dispose();
+  });
+
+  testWidgets('the native writer creates, replaces and reports errors', (
+    t,
+  ) async {
+    // Must reach the Runner's channel: no fallback to the Dart writer.
+    final writer = MacAtomicWriter(
+      fallback: (_, _) => throw StateError('native writer not registered'),
+    );
+    final path = '${tmp.path}/w.freenote';
+    await writer.write(path, Uint8List.fromList([1, 2, 3]));
+    expect(File(path).readAsBytesSync(), [1, 2, 3]);
+    await writer.write(path, Uint8List.fromList([4, 5]));
+    expect(File(path).readAsBytesSync(), [4, 5]);
+    // Nothing is left beside the file.
+    expect(tmp.listSync().map((e) => e.path.split('/').last).toSet(), {
+      'support',
+      'w.freenote',
+    });
+    await expectLater(
+      writer.write('${tmp.path}/missing/w.freenote', Uint8List(1)),
+      throwsA(isA<FileSystemException>()),
+    );
   });
 }
