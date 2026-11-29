@@ -15,12 +15,7 @@ import 'scope.dart';
 import 'theme.dart';
 
 class FreenoteApp extends StatelessWidget {
-  const FreenoteApp({
-    super.key,
-    this.home,
-    this.state,
-    this.services = const AppServices(),
-  });
+  const FreenoteApp({super.key, this.home, this.state, this.navigatorKey});
 
   /// The root widget. Defaults to the editor window when the state has a
   /// session, else the start view.
@@ -28,7 +23,9 @@ class FreenoteApp extends StatelessWidget {
 
   /// When given, [home] gets the scope, menus and shortcuts.
   final AppState? state;
-  final AppServices services;
+
+  /// The root navigator's key; the alert presenter shows its dialogs here.
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +33,7 @@ class FreenoteApp extends StatelessWidget {
     final app = MacosApp(
       theme: FreenoteTheme.light(),
       themeMode: ThemeMode.light,
+      navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'Freenote',
       // Menus go inside the route: the in-window bar needs its Overlay.
@@ -48,7 +46,7 @@ class FreenoteApp extends StatelessWidget {
             ),
     );
     if (state == null) return app;
-    return FreenoteScope(state: state, services: services, child: app);
+    return FreenoteScope(state: state, child: app);
   }
 }
 

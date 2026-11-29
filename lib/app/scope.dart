@@ -1,11 +1,22 @@
 import 'package:flutter/widgets.dart';
 
+import '../document/document_io.dart';
+import '../document/file_dialogs.dart';
+import '../shell/alerts.dart';
 import 'app_state.dart';
 
-/// The app's services. Tasks 11-13 add file dialogs, document IO, the
-/// autosaver and recent files.
+/// The app's services: document IO, file dialogs and alerts. Later tasks add
+/// the autosaver and recent files.
 class AppServices {
-  const AppServices();
+  AppServices({
+    DocumentIo? io,
+    this.dialogs = const FileSelectorDialogs(),
+    this.alerts = const SilentAlertPresenter(),
+  }) : io = io ?? DocumentIo();
+
+  final DocumentIo io;
+  final FileDialogs dialogs;
+  final AlertPresenter alerts;
 }
 
 /// Exposes [AppState] and [AppServices] to the widget tree. Dependents
@@ -14,11 +25,10 @@ class FreenoteScope extends InheritedNotifier<AppState> {
   const FreenoteScope({
     super.key,
     required AppState state,
-    this.services = const AppServices(),
     required super.child,
   }) : super(notifier: state);
 
-  final AppServices services;
+  AppServices get services => notifier!.services;
 
   static FreenoteScope _scope(BuildContext context) {
     final s = context.dependOnInheritedWidgetOfExactType<FreenoteScope>();

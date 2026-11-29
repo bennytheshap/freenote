@@ -1,0 +1,377 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:freenote/app/app_state.dart';
+import 'package:freenote/app/scope.dart';
+import 'package:freenote/document/document_io.dart';
+import 'package:freenote/document/document_session.dart';
+import 'package:freenote/document/slide_commands.dart';
+import 'package:freenote/shell/alerts.dart';
+import 'package:freenote_core/freenote_core.dart';
+
+import '../support/fakes.dart';
+
+void main() {
+  late Directory dir;
+  late FakeFileDialogs dialogs;
+  late RecordingAlerts alerts;
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('freenote_state');
+    dialogs = FakeFileDialogs();
+    alerts = RecordingAlerts();
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  String at(String name) => '${dir.path}/$name';
+
+  AppState makeApp(
+    DocumentSession? s, {
+    Future<void> Function(String, Uint8List)? write,
+    FormatRegistry? registry,
+  }) {
+    final io = write == null
+        ? DocumentIo(registry: registry)
+        : DocumentIo(registry: registry, write: write);
+    return AppState.forTest(
+      s,
+      services: AppServices(io: io, dialogs: dialogs, alerts: alerts),
+    );
+  }
+
+  void addSlide(DocumentSession s) =>
+      s.edit('Add', (tx) => seedSlide(tx, Slide(id: '')));
+
+  /// Writes a saved file with [slides] extra slides and returns its path.
+  Future<String> makeFile(String name, {int slides = 0}) async {
+    final s = DocumentSession.untitled();
+    for (var i = 0; i < slides; i++) {
+      addSlide(s);
+    }
+    await DocumentIo().save(s.toDocument(), at(name));
+    s.dispose();
+    return at(name);
+  }
+
+  Future<DocumentSession> savedSession(String name) async {
+    final path = await makeFile(name);
+    final r = await DocumentIo().open(path, actor: newActorId());
+    return DocumentSession(r.document, path: path);
+  }
+
+  test('failed save keeps document dirty and file intact', () async {
+    final path = await makeFile('a.freenote');
+    final v1 = File(path).readAsBytesSync();
+    final s = await savedSession('b.freenote');
+    File(path).writeAsBytesSync(v1);
+    final app = makeApp(
+      s,
+      write: (_, _) async => throw FileSystemException(
+        'x',
+        path,
+        const OSError('Read-only file system', 30),
+      ),
+    );
+    addSlide(s);
+    await app.save();
+    expect(alerts.errors.single.reason, 'Read-only file system');
+    expect(alerts.errors.single.saving, isTrue);
+    expect(s.isDirty, isTrue);
+    expect(File(path).readAsBytesSync(), v1);
+  });
+
+  test('edits during save keep document dirty', () async {
+    final s = await savedSession('a.freenote');
+    final gate = Completer<void>();
+    final app = makeApp(
+      s,
+      write: (p, b) async {
+        await gate.future;
+        File(p).writeAsBytesSync(b);
+      },
+    );
+    addSlide(s);
+    final saving = app.save();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    addSlide(s);
+    gate.complete();
+    await saving;
+    expect(s.isDirty, isTrue);
+    await app.save();
+    expect(s.isDirty, isFalse);
+  });
+
+  test('overlapping saves do not interleave; the later one wins', () async {
+    final s = await savedSession('a.freenote');
+    final gates = [Completer<void>(), Completer<void>()];
+    final log = <String>[];
+    var n = 0;
+    final app = makeApp(
+      s,
+      write: (p, b) async {
+        final i = n++;
+        log.add('start$i');
+        await gates[i].future;
+        File(p).writeAsBytesSync(b);
+        log.add('end$i');
+      },
+    );
+    addSlide(s);
+    final first = app.save();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    addSlide(s);
+    final second = app.save();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(log, ['start0']);
+    gates[0].complete();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    gates[1].complete();
+    await Future.wait([first, second]);
+    expect(log, ['start0', 'end0', 'start1', 'end1']);
+    final onDisk = decodeFreenote(
+      File(s.path!).readAsBytesSync(),
+      importActor: newActorId(),
+    );
+    expect(projectPresentation(onDisk.store).slides.length, 3);
+    expect(s.isDirty, isFalse);
+  });
+
+  test('save on untitled goes through saveAs', () async {
+    final s = DocumentSession.untitled();
+    addSlide(s);
+    final app = makeApp(s);
+    dialogs.saveAnswers.add(at('Deck.freenote'));
+    await app.save();
+    expect(dialogs.suggestedNames, ['Untitled']);
+    expect(s.path, at('Deck.freenote'));
+    expect(s.displayName, 'Deck');
+    expect(s.isDirty, isFalse);
+    expect(File(at('Deck.freenote')).existsSync(), isTrue);
+  });
+
+  test('saveAs cancelled changes nothing', () async {
+    final s = DocumentSession.untitled();
+    addSlide(s);
+    final app = makeApp(s);
+    await app.saveAs();
+    expect(s.path, isNull);
+    expect(s.isDirty, isTrue);
+    expect(alerts.errors, isEmpty);
+  });
+
+  test('open of a bad file alerts and keeps the current session', () async {
+    File(at('bad.freenote')).writeAsBytesSync([1, 2, 3]);
+    final s = DocumentSession.untitled();
+    addSlide(s);
+    final app = makeApp(s);
+    await app.openPath(at('bad.freenote'));
+    expect(alerts.errors.single.fileName, 'bad.freenote');
+    expect(alerts.keepCalls, 0);
+    expect(app.session, same(s));
+  });
+
+  test('open of a missing file alerts notFound', () async {
+    final s = DocumentSession.untitled();
+    final app = makeApp(s);
+    await app.openPath(at('gone.freenote'));
+    expect(alerts.notFounds, ['gone']);
+    expect(app.session, same(s));
+  });
+
+  test(
+    'open: pick then replace; pristine untitled is replaced silently',
+    () async {
+      final path = await makeFile('a.freenote', slides: 1);
+      final old = DocumentSession.untitled();
+      final app = makeApp(old);
+      dialogs.openAnswers.add(path);
+      await app.open();
+      expect(alerts.keepCalls, 0);
+      expect(app.session, isNot(same(old)));
+      expect(app.session!.path, path);
+      expect(app.session!.presentation.slides.length, 2);
+      expect(alerts.fidelities, isEmpty);
+    },
+  );
+
+  test('open cancelled in the picker does nothing', () async {
+    final old = DocumentSession.untitled();
+    final app = makeApp(old);
+    await app.open();
+    expect(app.session, same(old));
+  });
+
+  test('open saves a dirty saved session first', () async {
+    final other = await makeFile('o.freenote');
+    final s = await savedSession('a.freenote');
+    final app = makeApp(s);
+    addSlide(s);
+    await app.openPath(other);
+    expect(app.session!.path, other);
+    final onDisk = decodeFreenote(
+      File(at('a.freenote')).readAsBytesSync(),
+      importActor: newActorId(),
+    );
+    expect(projectPresentation(onDisk.store).slides.length, 2);
+  });
+
+  test('a failed save of the current session aborts the open', () async {
+    final other = await makeFile('o.freenote');
+    final s = await savedSession('a.freenote');
+    final app = makeApp(s, write: (_, _) async => throw StateError('no'));
+    addSlide(s);
+    await app.openPath(other);
+    expect(app.session, same(s));
+    expect(alerts.errors, hasLength(1));
+  });
+
+  group('untitled with content', () {
+    Future<(AppState, DocumentSession, String)> setup() async {
+      final path = await makeFile('o.freenote');
+      final s = DocumentSession.untitled();
+      addSlide(s);
+      return (makeApp(s), s, path);
+    }
+
+    test('cancel aborts the whole operation', () async {
+      final (app, s, path) = await setup();
+      alerts.keepAnswers.add(KeepChoice.cancel);
+      await app.openPath(path);
+      expect(app.session, same(s));
+    });
+
+    test('delete discards and proceeds', () async {
+      final (app, s, path) = await setup();
+      alerts.keepAnswers.add(KeepChoice.delete);
+      await app.openPath(path);
+      expect(app.session!.path, path);
+    });
+
+    test('save runs saveAs and proceeds when it succeeds', () async {
+      final (app, s, path) = await setup();
+      alerts.keepAnswers.add(KeepChoice.save);
+      dialogs.saveAnswers.add(at('kept.freenote'));
+      await app.openPath(path);
+      expect(File(at('kept.freenote')).existsSync(), isTrue);
+      expect(app.session!.path, path);
+    });
+
+    test('save cancelled in the picker aborts', () async {
+      final (app, s, path) = await setup();
+      alerts.keepAnswers.add(KeepChoice.save);
+      await app.openPath(path);
+      expect(app.session, same(s));
+    });
+
+    test('newDocument follows the same rule', () async {
+      final (app, s, _) = await setup();
+      alerts.keepAnswers.add(KeepChoice.delete);
+      await app.newDocument();
+      expect(app.session, isNot(same(s)));
+      expect(app.session!.path, isNull);
+    });
+
+    test('close discards or aborts', () async {
+      final (app, s, _) = await setup();
+      alerts.keepAnswers.add(KeepChoice.cancel);
+      await app.close();
+      expect(app.session, same(s));
+      alerts.keepAnswers.add(KeepChoice.delete);
+      await app.close();
+      expect(app.session, isNull);
+    });
+  });
+
+  test('newDocument saves a dirty saved session', () async {
+    final s = await savedSession('a.freenote');
+    final app = makeApp(s);
+    addSlide(s);
+    await app.newDocument();
+    expect(app.session!.path, isNull);
+    final onDisk = decodeFreenote(
+      File(at('a.freenote')).readAsBytesSync(),
+      importActor: newActorId(),
+    );
+    expect(projectPresentation(onDisk.store).slides.length, 2);
+  });
+
+  test('fidelity sheet only for lossy imports', () async {
+    final registry = FormatRegistry.withBuiltIns()
+      ..register(FakeLossyAdapter());
+    File(at('a.fake')).writeAsBytesSync([0]);
+    final native = await makeFile('n.freenote');
+    final app = makeApp(null, registry: registry);
+    await app.openPath(native);
+    expect(alerts.fidelities, isEmpty);
+    await app.openPath(at('a.fake'));
+    expect(alerts.fidelities.single.$1, 'a.fake');
+    expect(alerts.fidelities.single.$2.summary(), '3 animations simplified');
+    expect(app.session!.path, at('a.fake'));
+  });
+
+  test('duplicate writes a copy and opens it', () async {
+    final s = await savedSession('a.freenote');
+    final app = makeApp(s);
+    addSlide(s);
+    dialogs.saveAnswers.add(at('a copy.freenote'));
+    await app.duplicate();
+    expect(dialogs.suggestedNames, ['a copy']);
+    expect(app.session!.path, at('a copy.freenote'));
+    expect(app.session!.presentation.slides.length, 2);
+    expect(app.session!.isDirty, isFalse);
+  });
+
+  group('notes contract', () {
+    test('typed-but-uncommitted notes are in the saved file', () async {
+      final s = await savedSession('a.freenote');
+      final app = makeApp(s);
+      final slide = s.presentation.slides.first.id;
+      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      await app.save();
+      final onDisk = decodeFreenote(
+        File(at('a.freenote')).readAsBytesSync(),
+        importActor: newActorId(),
+      );
+      expect(
+        projectPresentation(onDisk.store)
+            .slides
+            .first
+            .presenterNotes
+            ?.plainText,
+        'typed notes',
+      );
+    });
+
+    test('are committed before New replaces a saved session', () async {
+      final s = await savedSession('a.freenote');
+      final app = makeApp(s);
+      final slide = s.presentation.slides.first.id;
+      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      await app.newDocument();
+      final onDisk = decodeFreenote(
+        File(at('a.freenote')).readAsBytesSync(),
+        importActor: newActorId(),
+      );
+      expect(
+        projectPresentation(onDisk.store)
+            .slides
+            .first
+            .presenterNotes
+            ?.plainText,
+        'typed notes',
+      );
+    });
+
+    test('flush happens before the untitled keep/delete decision', () async {
+      final s = DocumentSession.untitled();
+      final app = makeApp(s);
+      final slide = s.presentation.slides.first.id;
+      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      alerts.keepAnswers.add(KeepChoice.cancel);
+      await app.newDocument();
+      expect(alerts.keepCalls, 1);
+      expect(app.session, same(s));
+    });
+  });
+}
