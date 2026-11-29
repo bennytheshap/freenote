@@ -6,7 +6,7 @@ import 'package:freenote_core/freenote_core.dart' as core;
 import '../../app/app_state.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
-import 'slide_view.dart';
+import '../../canvas/interaction/canvas_interaction.dart';
 
 /// The scale at which [slide] fits [viewport] with [margin] on each side,
 /// never below 0.05.
@@ -71,11 +71,12 @@ class CanvasViewport extends StatelessWidget {
             decoration: const BoxDecoration(
               boxShadow: [BoxShadow(color: Color(0x33000000), spreadRadius: 1)],
             ),
-            child: SlideView(
+            child: CanvasInteraction(
+              session: session!,
               slide: slide,
               slideSize: size,
               scale: scale,
-              media: (id) => session!.media[id],
+              media: (id) => session.media[id],
               images: app.images,
             ),
           );

@@ -145,11 +145,12 @@ final class InertGesture extends CanvasGesture {
 /// [pointerUp]; a marquee writes only the selection. [cancel] (and
 /// [dispose]) end any gesture without writing anything.
 final class CanvasController extends ChangeNotifier {
-  CanvasController({required this.session, required double Function() scale})
-    : _scale = scale;
+  CanvasController({required this.session, required this.scale});
 
   final DocumentSession session;
-  final double Function() _scale;
+
+  /// The current slide-to-screen scale.
+  final double Function() scale;
 
   CanvasGesture _gesture = const IdleGesture();
   Map<core.ObjectId, core.Geometry> _preview = const {};
@@ -394,7 +395,7 @@ final class CanvasController extends ChangeNotifier {
   // ---------------------------------------------------------------- queries
 
   double _safeScale() {
-    final s = _scale();
+    final s = scale();
     return s.isFinite && s > 0 ? s : 1;
   }
 
