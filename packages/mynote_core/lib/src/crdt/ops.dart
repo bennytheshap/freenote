@@ -60,8 +60,8 @@ final class CreateNode extends Op {
 
 /// Sets property [key] of node [target] to [value] (last writer wins).
 final class SetProp extends Op {
-  /// [value] must be JSON-compatible (null, bool, num, String, List, Map with
-  /// String keys); otherwise throws [ArgumentError]. It is stored as a deep,
+  /// [value] must be JSON-compatible (null, bool, finite num, String, List,
+  /// Map with String keys); otherwise throws [ArgumentError]. It is stored as a deep,
   /// unmodifiable copy, so later changes to the argument have no effect.
   SetProp(this.stamp, this.target, this.key, Object? value)
     : value = _freeze(value);
@@ -87,6 +87,11 @@ final class SetProp extends Op {
 }
 
 Object? _freeze(Object? v) => switch (v) {
+  double() when !v.isFinite => throw ArgumentError.value(
+    v,
+    'value',
+    'not a finite number',
+  ),
   null || bool() || num() || String() => v,
   List() => List<Object?>.unmodifiable(v.map(_freeze)),
   Map() => Map<String, Object?>.unmodifiable({

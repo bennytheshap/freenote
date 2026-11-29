@@ -234,6 +234,19 @@ void main() {
       () => SetProp(OpStamp(1, 'A'), 'n', 'k', DateTime(2020)),
       throwsArgumentError,
     );
+    // jsonEncode cannot write non-finite doubles, so they are refused.
+    for (final bad in [double.nan, double.infinity, double.negativeInfinity]) {
+      expect(
+        () => SetProp(OpStamp(1, 'A'), 'n', 'k', bad),
+        throwsArgumentError,
+      );
+      expect(
+        () => SetProp(OpStamp(1, 'A'), 'n', 'k', {
+          'a': [1, bad],
+        }),
+        throwsArgumentError,
+      );
+    }
     final input = <String, Object?>{
       'list': [1],
     };
