@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mynote.org/schema/mynote-1.0.schema.json",
+  "title": "Mynote presentation snapshot (main.json), format 1.0",
+  "description": "Every object of a known type carries \"type_identifier\": \"org.mynote.content.<name>\". Every object allows additional properties, so files written by newer 1.x versions still validate; readers keep what they do not understand. One-key unions (canvas object, fill, colour, resource, shadow) have the type identifier plus exactly one variant key; unrecognised variant keys are allowed. Mynote-only data lives under \"extensions\": {\"org.mynote\": {...}}.",
+  "$ref": "#/$defs/presentation",
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["type_identifier", "x", "y"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.point" },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "size": {
+      "type": "object",
+      "required": ["type_identifier", "width", "height"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.size" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "extensions": {
+      "description": "Vendor data keyed by reverse-DNS name; Mynote's own is under \"org.mynote\".",
+      "type": "object",
+      "properties": {
+        "org.mynote": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "presentation": {
+      "type": "object",
+      "required": ["type_identifier", "id", "slide_size", "theme", "stylesheet", "layouts", "slides"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.presentation" },
+        "id": { "type": "string" },
+        "slide_size": { "$ref": "#/$defs/size" },
+        "theme": { "$ref": "#/$defs/theme" },
+        "stylesheet": {
+          "description": "Named paragraph and character styles.",
+          "type": "object"
+        },
+        "layouts": { "type": "array", "items": { "$ref": "#/$defs/slide_layout" } },
+        "slides": { "type": "array", "items": { "$ref": "#/$defs/slide" } },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      },
+      "additionalProperties": true
+    },
+    "theme": {
+      "type": "object",
+      "required": ["type_identifier", "name"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.theme" },
+        "name": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "slide_layout": {
+      "type": "object",
+      "required": ["type_identifier", "id", "name", "contents"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.slide-layout" },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "background": { "$ref": "#/$defs/fill" },
+        "contents": { "type": "array", "items": { "$ref": "#/$defs/slide_object" } }
+      },
+      "additionalProperties": true
+    },
+    "slide": {
+      "type": "object",
+      "required": ["type_identifier", "id", "is_skipped", "contents"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.slide" },
+        "id": { "type": "string" },
+        "layout": { "description": "A layout name.", "type": "string" },
+        "is_skipped": { "type": "boolean" },
+        "background": { "$ref": "#/$defs/fill" },
+        "presenter_notes": { "$ref": "#/$defs/text" },
+        "contents": { "type": "array", "items": { "$ref": "#/$defs/slide_object" } }
+      },
+      "additionalProperties": true
+    },
+    "slide_object": {
+      "type": "object",
+      "required": ["type_identifier", "id", "source_kind", "is_visible", "object"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.slide-object" },
+        "id": { "type": "string" },
+        "source_kind": { "enum": ["user", "placeholder", "layout"] },
+        "placeholder_info": { "$ref": "#/$defs/placeholder_info" },
+        "is_visible": { "type": "boolean" },
+        "object": { "$ref": "#/$defs/canvas_object" }
+      },
+      "additionalProperties": true
+    },
+    "placeholder_info": {
+      "type": "object",
+      "required": ["type_identifier", "type"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.placeholder-info" },
+        "type": { "enum": ["title", "body", "object", "slide_number"] }
+      },
+      "additionalProperties": true
+    },
+    "canvas_object": {
+      "description": "One-key union. Variants other than textbox, shape, image and group (from newer versions) are allowed and kept verbatim.",
+      "type": "object",
+      "required": ["type_identifier"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.canvas-object" },
+        "textbox": { "$ref": "#/$defs/textbox" },
+        "shape": { "$ref": "#/$defs/shape" },
+        "image": { "$ref": "#/$defs/image" },
+        "group": { "$ref": "#/$defs/group" }
+      },
+      "additionalProperties": true
+    },
+    "common_object_fields": {
+      "properties": {
+        "geometry": { "$ref": "#/$defs/geometry" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "locked": { "type": "boolean" }
+      },
+      "required": ["geometry", "opacity", "locked"]
+    },
+    "textbox": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/common_object_fields" }],
+      "required": ["type_identifier", "text"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.textbox" },
+        "text": { "$ref": "#/$defs/text" },
+        "fill": { "$ref": "#/$defs/fill" },
+        "stroke": { "$ref": "#/$defs/stroke" }
+      },
+      "additionalProperties": true
+    },
+    "shape": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/common_object_fields" }],
+      "required": ["type_identifier", "path"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.shape" },
+        "path": { "$ref": "#/$defs/path" },
+        "fill": { "$ref": "#/$defs/fill" },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "shadow": { "$ref": "#/$defs/shadow" },
+        "text": { "$ref": "#/$defs/text" },
+        "preset_identifier": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "image": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/common_object_fields" }],
+      "required": ["type_identifier", "resource"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.image" },
+        "resource": { "$ref": "#/$defs/resource" },
+        "mask": { "$ref": "#/$defs/path" },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "shadow": { "$ref": "#/$defs/shadow" },
+        "description": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "group": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/common_object_fields" }],
+      "required": ["type_identifier", "children"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.group" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/slide_object" } }
+      },
+      "additionalProperties": true
+    },
+    "geometry": {
+      "type": "object",
+      "required": ["type_identifier", "position", "size", "rotation"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.geometry" },
+        "position": { "$ref": "#/$defs/point" },
+        "size": { "$ref": "#/$defs/size" },
+        "rotation": { "description": "Degrees counter-clockwise about the centre.", "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "path": {
+      "type": "object",
+      "required": ["type_identifier", "preset", "params"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.path" },
+        "preset": { "type": "string" },
+        "params": { "type": "object", "additionalProperties": { "type": "number" } }
+      },
+      "additionalProperties": true
+    },
+    "fill": {
+      "description": "One-key union: color, gradient or image.",
+      "type": "object",
+      "required": ["type_identifier"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.fill" },
+        "color": { "$ref": "#/$defs/color" },
+        "gradient": { "$ref": "#/$defs/gradient" },
+        "image": { "$ref": "#/$defs/image_fill" }
+      },
+      "additionalProperties": true
+    },
+    "gradient": {
+      "type": "object",
+      "required": ["type_identifier", "stops", "angle"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.fill.gradient" },
+        "stops": { "type": "array", "items": { "$ref": "#/$defs/gradient_stop" } },
+        "angle": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "gradient_stop": {
+      "type": "object",
+      "required": ["type_identifier", "fraction", "color"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.gradient-stop" },
+        "fraction": { "type": "number", "minimum": 0, "maximum": 1 },
+        "color": { "$ref": "#/$defs/color" }
+      },
+      "additionalProperties": true
+    },
+    "image_fill": {
+      "type": "object",
+      "required": ["type_identifier", "resource"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.fill.image" },
+        "resource": { "$ref": "#/$defs/resource" }
+      },
+      "additionalProperties": true
+    },
+    "color": {
+      "description": "One-key union; this version writes only rgba.",
+      "type": "object",
+      "required": ["type_identifier"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.color" },
+        "rgba": { "$ref": "#/$defs/rgba" }
+      },
+      "additionalProperties": true
+    },
+    "rgba": {
+      "type": "object",
+      "required": ["type_identifier", "color_space", "red", "green", "blue", "alpha"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.color.rgba" },
+        "color_space": { "type": "string" },
+        "red": { "type": "number", "minimum": 0, "maximum": 1 },
+        "green": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blue": { "type": "number", "minimum": 0, "maximum": 1 },
+        "alpha": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "resource": {
+      "description": "One-key union: indirect (a file under Data/) or inline base64.",
+      "type": "object",
+      "required": ["type_identifier"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.resource" },
+        "indirect": {
+          "type": "object",
+          "required": ["type_identifier", "identifier"],
+          "properties": {
+            "type_identifier": { "const": "org.mynote.content.resource.indirect" },
+            "identifier": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
+        "base64": {
+          "type": "object",
+          "required": ["type_identifier", "data"],
+          "properties": {
+            "type_identifier": { "const": "org.mynote.content.resource.base64" },
+            "data": { "type": "string" }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "stroke": {
+      "anyOf": [
+        { "const": "empty" },
+        {
+          "type": "object",
+          "required": ["type_identifier", "color", "width", "pattern"],
+          "properties": {
+            "type_identifier": { "const": "org.mynote.content.stroke" },
+            "color": { "$ref": "#/$defs/color" },
+            "width": { "type": "number", "minimum": 0 },
+            "pattern": { "type": "string" }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "shadow": {
+      "anyOf": [
+        { "const": "none" },
+        {
+          "description": "One-key union; this version writes only dropShadow.",
+          "type": "object",
+          "required": ["type_identifier"],
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "type_identifier": { "const": "org.mynote.content.shadow" },
+            "dropShadow": {
+              "type": "object",
+              "required": ["type_identifier", "offset", "blur", "opacity", "angle", "color"],
+              "properties": {
+                "type_identifier": { "const": "org.mynote.content.shadow.drop-shadow" },
+                "offset": { "type": "number" },
+                "blur": { "type": "number" },
+                "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+                "angle": { "type": "number" },
+                "color": { "$ref": "#/$defs/color" }
+              },
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "text": {
+      "type": "object",
+      "required": ["type_identifier", "paragraphs"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.text" },
+        "paragraphs": { "type": "array", "items": { "$ref": "#/$defs/paragraph" } }
+      },
+      "additionalProperties": true
+    },
+    "paragraph": {
+      "type": "object",
+      "required": ["type_identifier", "properties", "runs"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.paragraph" },
+        "properties": { "$ref": "#/$defs/paragraph_properties" },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/text_run" } }
+      },
+      "additionalProperties": true
+    },
+    "paragraph_properties": {
+      "type": "object",
+      "required": ["type_identifier", "alignment", "list_level"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.paragraph-properties" },
+        "alignment": { "type": "string" },
+        "list_level": { "type": "integer", "minimum": 0 },
+        "style_name": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "text_run": {
+      "type": "object",
+      "required": ["type_identifier", "text", "properties"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.text-run" },
+        "text": { "type": "string" },
+        "properties": { "$ref": "#/$defs/character_properties" }
+      },
+      "additionalProperties": true
+    },
+    "character_properties": {
+      "description": "A missing field means inherit.",
+      "type": "object",
+      "required": ["type_identifier"],
+      "properties": {
+        "type_identifier": { "const": "org.mynote.content.character-properties" },
+        "font_name": { "type": "string" },
+        "font_size": { "type": "number", "exclusiveMinimum": 0 },
+        "bold": { "type": "boolean" },
+        "italic": { "type": "boolean" },
+        "underline": { "type": "boolean" },
+        "color": { "$ref": "#/$defs/color" },
+        "style_name": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
