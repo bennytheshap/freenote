@@ -246,6 +246,98 @@ void main() {
       }
     });
 
+    test('unknown keys inside crop survive fromJson/toJson', () {
+      final j = {
+        'left': 0.1,
+        'top': 0,
+        'width': 0.5,
+        'height': 1,
+        'rotation': 90,
+        'nested': {'a': 1},
+      };
+      final c = CropRect.fromJson(j);
+      expect(c.unknown, {
+        'rotation': 90,
+        'nested': {'a': 1},
+      });
+      expect(c.toJson()['rotation'], 90);
+      expect(c.toJson()['nested'], {'a': 1});
+      expect(c.toJson()['left'], 0.1);
+      expect(CropRect.fromJson(c.toJson()), c);
+      expect(CropRect.fromJson(c.toJson()).hashCode, c.hashCode);
+      expect(c, isNot(const CropRect(left: 0.1, width: 0.5)));
+      // Known keys win over an unknown map that names them.
+      expect(const CropRect(unknown: {'left': 9}).toJson()['left'], 0);
+    });
+
+    test('a full crop with unknown keys is not omitted and not equal full', () {
+      final c = CropRect.fromJson({
+        'left': 0,
+        'top': 0,
+        'width': 1,
+        'height': 1,
+        'hint': 'x',
+      });
+      expect(c, isNot(CropRect.full));
+      expect(const CropRect(), CropRect.full);
+      final img = ImageObject(
+        geometry: _g(),
+        resource: Resource.indirect('a.png'),
+        crop: c,
+      );
+      expect(_imageBody(img.toJson())['crop'], containsPair('hint', 'x'));
+      expect(CanvasObject.fromJson(img.toJson()), img);
+    });
+
+    test('unknown crop keys round-trip through store and snapshot', () {
+      const crop = CropRect(
+        left: 0.2,
+        width: 0.4,
+        height: 0.5,
+        unknown: {'rotation': 90},
+      );
+      final p = Presentation(
+        slides: [
+          Slide(
+            id: 's',
+            contents: [
+              SlideObject(
+                id: 'i',
+                object: ImageObject(
+                  geometry: _g(),
+                  resource: Resource.indirect('a'),
+                  crop: crop,
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+      final editor = DocumentEditor(DocStore(), LamportClock('A'));
+      editor.transact('Import', (tx) => seedPresentation(tx, p));
+      expect(
+        editor.store.node('i')!.props[Prop.crop],
+        containsPair('rotation', 90),
+      );
+      final projected = projectPresentation(editor.store);
+      expect(projected, p);
+      final snap = jsonEncode(presentationToSnapshot(p));
+      expect(snap, contains('"rotation":90'));
+      final back = presentationFromSnapshot(
+        jsonDecode(snap) as Map<String, Object?>,
+      );
+      expect(back, p);
+      expect(jsonEncode(presentationToSnapshot(back)), snap);
+    });
+
+    test('isValid mirrors the fromJson rules', () {
+      expect(CropRect.full.isValid, isTrue);
+      expect(const CropRect(width: 0).isValid, isFalse);
+      expect(const CropRect(left: 0.6, width: 0.5).isValid, isFalse);
+      expect(const CropRect(left: 0.7, width: 0.3).isValid, isTrue);
+      expect(CropRect(left: double.nan).isValid, isFalse);
+    });
+
     test('an invalid crop is kept raw by the image and reads as full', () {
       final raw = {'left': 0.6, 'top': 0, 'width': 0.5, 'height': 1};
       final img = CanvasObject.fromJson(_imageJson({'crop': raw}));

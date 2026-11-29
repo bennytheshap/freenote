@@ -665,12 +665,13 @@ final class CropRect {
     this.top = 0,
     this.width = 1,
     this.height = 1,
+    this.unknown = const {},
   });
 
   factory CropRect.fromJson(Object? json) {
-    final m = asMap(json, 'crop');
+    final r = PropReader(asMap(json, 'crop'), 'crop');
     double read(String key, double fallback) =>
-        m[key] == null ? fallback : asDouble(m[key], key);
+        r.json[key] == null ? fallback : r.need(key, parseDouble);
     final c = CropRect(
       left: read('left', 0),
       top: read('top', 0),
@@ -678,7 +679,17 @@ final class CropRect {
       height: read('height', 1),
     );
     if (!c.isValid) badShape('a crop inside the image', json);
-    return c;
+    // Marks the absent keys consumed too, so only extra keys are unknown.
+    for (final k in const ['left', 'top', 'width', 'height']) {
+      r.skip(k);
+    }
+    return CropRect(
+      left: c.left,
+      top: c.top,
+      width: c.width,
+      height: c.height,
+      unknown: Map.unmodifiable(r.unknown),
+    );
   }
 
   /// The whole image.
@@ -687,6 +698,10 @@ final class CropRect {
   static const _tolerance = 1e-9;
 
   final double left, top, width, height;
+
+  /// Other keys of the JSON object (from a newer writer), written back
+  /// unchanged; the known keys win on a clash.
+  final Map<String, Object?> unknown;
 
   /// Whether this rectangle is finite, non-empty and inside the image.
   bool get isValid =>
@@ -701,12 +716,11 @@ final class CropRect {
       left + width <= 1 + _tolerance &&
       top + height <= 1 + _tolerance;
 
-  Map<String, Object?> toJson() => {
-    'left': left,
-    'top': top,
-    'width': width,
-    'height': height,
-  };
+  Map<String, Object?> toJson() =>
+      {'left': left, 'top': top, 'width': width, 'height': height}
+        ..addEntries(unknown.entries.where((e) => !_knownKeys.contains(e.key)));
+
+  static const _knownKeys = {'left', 'top', 'width', 'height'};
 
   @override
   bool operator ==(Object other) =>
@@ -714,10 +728,12 @@ final class CropRect {
       other.left == left &&
       other.top == top &&
       other.width == width &&
-      other.height == height;
+      other.height == height &&
+      sameUnknown(other.unknown, unknown);
 
   @override
-  int get hashCode => Object.hash(left, top, width, height);
+  int get hashCode =>
+      Object.hash(left, top, width, height, unknownHash(unknown));
 
   @override
   String toString() => 'CropRect($left, $top, $width, $height)';

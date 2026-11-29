@@ -192,7 +192,9 @@ as unknown data:
   when all values are finite, `width` and `height` are above 0, `left` and
   `top` are not negative and `left + width` and `top + height` are at most 1
   (within a 1e-9 tolerance). Any other value is ignored (the whole image is
-  shown) and kept raw. Missing keys read as their default.
+  shown) and kept raw. Missing keys read as their default. Other keys
+  inside the `crop` object are kept and written back unchanged (a crop that
+  is the whole image but carries such keys is still written).
 
 ### Groups
 
