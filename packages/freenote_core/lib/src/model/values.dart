@@ -557,6 +557,8 @@ final class Geometry {
     required this.position,
     required this.size,
     this.rotation = 0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
     Map<String, Object?> positionUnknown = const {},
     Map<String, Object?> sizeUnknown = const {},
     Map<String, Object?> unknown = const {},
@@ -575,6 +577,8 @@ final class Geometry {
       position: position,
       size: size,
       rotation: r.read('rotation', parseDouble) ?? 0,
+      flipHorizontal: r.read('flip_horizontal', parseBool) ?? false,
+      flipVertical: r.read('flip_vertical', parseBool) ?? false,
       positionUnknown: positionUnknown,
       sizeUnknown: sizeUnknown,
       unknown: r.unknown,
@@ -584,6 +588,12 @@ final class Geometry {
   final Vec2 position;
   final Size2 size;
   final double rotation;
+
+  /// Mirrored left-right / top-bottom (about the object's centre, before
+  /// rotation). JSON `flip_horizontal` / `flip_vertical`, omitted when false.
+  /// In the store both live in one `flip` register, separate from
+  /// position, size and rotation, so a concurrent move and flip both apply.
+  final bool flipHorizontal, flipVertical;
 
   /// Keys inside `position` other than `x` and `y`.
   final Map<String, Object?> positionUnknown;
@@ -596,6 +606,8 @@ final class Geometry {
     'position': vec2WithUnknownToJson(position, positionUnknown),
     'size': size2WithUnknownToJson(size, sizeUnknown),
     'rotation': rotation,
+    if (flipHorizontal) 'flip_horizontal': true,
+    if (flipVertical) 'flip_vertical': true,
     ...unknown,
   };
 
@@ -605,6 +617,8 @@ final class Geometry {
       other.position == position &&
       other.size == size &&
       other.rotation == rotation &&
+      other.flipHorizontal == flipHorizontal &&
+      other.flipVertical == flipVertical &&
       sameUnknown(other.positionUnknown, positionUnknown) &&
       sameUnknown(other.sizeUnknown, sizeUnknown) &&
       sameUnknown(other.unknown, unknown);
@@ -614,13 +628,99 @@ final class Geometry {
     position,
     size,
     rotation,
+    flipHorizontal,
+    flipVertical,
     unknownHash(positionUnknown),
     unknownHash(sizeUnknown),
     unknownHash(unknown),
   );
 
   @override
-  String toString() => 'Geometry($position, $size, $rotation)';
+  String toString() =>
+      'Geometry($position, $size, $rotation'
+      '${flipHorizontal ? ', flipH' : ''}${flipVertical ? ', flipV' : ''})';
+}
+
+/// The `flip` store register: `{"horizontal": bool, "vertical": bool}`
+/// (a missing key reads as false; other keys are ignored).
+({bool horizontal, bool vertical}) flipFromJson(Object? json) {
+  final m = asMap(json, 'flip');
+  return (
+    horizontal: m['horizontal'] == null
+        ? false
+        : asBool(m['horizontal'], 'horizontal'),
+    vertical: m['vertical'] == null ? false : asBool(m['vertical'], 'vertical'),
+  );
+}
+
+/// The visible part of an image, as fractions (0–1) of the source image.
+///
+/// JSON: `{"left", "top", "width", "height"}`. [fromJson] throws
+/// [FormatException] unless every value is finite, `width` and `height` are
+/// above 0 and the rectangle lies inside the image (a 1e-9 tolerance absorbs
+/// float error, so 0.7 + 0.3 is fine). The image keeps an invalid value raw.
+final class CropRect {
+  const CropRect({
+    this.left = 0,
+    this.top = 0,
+    this.width = 1,
+    this.height = 1,
+  });
+
+  factory CropRect.fromJson(Object? json) {
+    final m = asMap(json, 'crop');
+    double read(String key, double fallback) =>
+        m[key] == null ? fallback : asDouble(m[key], key);
+    final c = CropRect(
+      left: read('left', 0),
+      top: read('top', 0),
+      width: read('width', 1),
+      height: read('height', 1),
+    );
+    if (!c.isValid) badShape('a crop inside the image', json);
+    return c;
+  }
+
+  /// The whole image.
+  static const full = CropRect();
+
+  static const _tolerance = 1e-9;
+
+  final double left, top, width, height;
+
+  /// Whether this rectangle is finite, non-empty and inside the image.
+  bool get isValid =>
+      left.isFinite &&
+      top.isFinite &&
+      width.isFinite &&
+      height.isFinite &&
+      left >= 0 &&
+      top >= 0 &&
+      width > 0 &&
+      height > 0 &&
+      left + width <= 1 + _tolerance &&
+      top + height <= 1 + _tolerance;
+
+  Map<String, Object?> toJson() => {
+    'left': left,
+    'top': top,
+    'width': width,
+    'height': height,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is CropRect &&
+      other.left == left &&
+      other.top == top &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(left, top, width, height);
+
+  @override
+  String toString() => 'CropRect($left, $top, $width, $height)';
 }
 
 enum ParagraphAlignment { left, center, right, justified }

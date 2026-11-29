@@ -204,7 +204,8 @@ Presentation fullPresentation() {
               position: (x: 400, y: 400),
               size: (width: 200, height: 100),
               rotation: -30,
-              unknown: const {'flip_horizontal': true},
+              flipHorizontal: true,
+              unknown: const {'skew': 0.25},
             ),
             opacity: 0.5,
             locked: true,
@@ -227,6 +228,7 @@ Presentation fullPresentation() {
             stroke: dotStroke,
             shadow: Shadow.none(),
             description: 'A red square',
+            crop: const CropRect(left: 0.1, top: 0.2, width: 0.5, height: 0.6),
           ),
         ),
         SlideObject(

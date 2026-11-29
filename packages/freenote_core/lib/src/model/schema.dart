@@ -82,6 +82,12 @@ abstract final class Prop {
   /// non-empty.
   static const geometryExt = 'geometry_ext';
 
+  /// Map `{"horizontal": bool, "vertical": bool}`: [Geometry.flipHorizontal]
+  /// and [Geometry.flipVertical], an independent register so a concurrent
+  /// move and flip do not clobber each other. Written only when at least one
+  /// is true.
+  static const flip = 'flip';
+
   /// Map: `SlideObject.unknown` (a slide object shares its node with its
   /// canvas object, whose unknown props are the node's other props).
   /// Written only when non-empty.
@@ -100,6 +106,10 @@ abstract final class Prop {
   static const resource = 'resource';
   static const mask = 'mask';
   static const description = 'description';
+
+  /// Map: `ImageObject.crop` (`CropRect.toJson`). Image only. Written only
+  /// when not the full image.
+  static const crop = 'crop';
 
   // Unknown canvas-object variant.
 

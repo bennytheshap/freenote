@@ -175,7 +175,19 @@
         "mask": { "$ref": "#/$defs/path" },
         "stroke": { "$ref": "#/$defs/stroke" },
         "shadow": { "$ref": "#/$defs/shadow" },
-        "description": { "type": "string" }
+        "description": { "type": "string" },
+        "crop": { "$ref": "#/$defs/crop" }
+      },
+      "additionalProperties": true
+    },
+    "crop": {
+      "description": "Visible part of the image as fractions of the source; omitted when the whole image.",
+      "type": "object",
+      "properties": {
+        "left": { "type": "number", "minimum": 0, "maximum": 1 },
+        "top": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
       },
       "additionalProperties": true
     },
@@ -196,7 +208,9 @@
         "type_identifier": { "const": "org.getdown.freenote.content.geometry" },
         "position": { "$ref": "#/$defs/point" },
         "size": { "$ref": "#/$defs/size" },
-        "rotation": { "description": "Degrees counter-clockwise about the centre.", "type": "number" }
+        "rotation": { "description": "Degrees counter-clockwise about the centre.", "type": "number" },
+        "flip_horizontal": { "description": "Mirrored left-right about the centre; omitted when false.", "type": "boolean" },
+        "flip_vertical": { "description": "Mirrored top-bottom about the centre; omitted when false.", "type": "boolean" }
       },
       "additionalProperties": true
     },

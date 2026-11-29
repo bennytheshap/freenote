@@ -153,11 +153,14 @@ holding the model value's JSON shape (without `type_identifier`s).
   `placeholder_type`, `placeholder_ext` (extra `placeholder_info` keys),
   `is_visible`, `slide_object_ext` (extra slide-object keys), `position`
   (`{"x", "y"}` plus extra keys), `size`, `rotation`, `opacity`, `locked`,
-  `geometry_ext` (extra geometry keys).
+  `geometry_ext` (extra geometry keys), `flip` (`{"horizontal": bool,
+  "vertical": bool}`; its own register, written only when at least one is
+  true).
 - **textbox**: `text`, `fill`, `stroke`, `auto_grow` (bool; written only
   when `false`).
 - **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`.
-- **image**: `resource`, `mask`, `stroke`, `shadow`, `description`.
+- **image**: `resource`, `mask`, `stroke`, `shadow`, `description`, `crop`
+  (written only when not the whole image).
 - **unknown variant**: `unknown_raw`, the variant's value from `main.json`,
   kept verbatim.
 
@@ -178,6 +181,27 @@ as unknown data:
   other value is ignored (1.0 applies) and kept raw.
 - textbox `auto_grow`: boolean, default `true` (omitted); written only as
   `false`.
+
+- geometry `flip_horizontal` / `flip_vertical`: booleans, default `false`
+  (omitted); written only as `true`. The object is mirrored about its
+  centre, before rotation. In the store they are one `flip` register,
+  independent of `position`, `size` and `rotation`, so a concurrent move and
+  flip both apply. A non-boolean value is ignored (not flipped) and kept raw.
+- image `crop`: `{"left", "top", "width", "height"}`, fractions (0–1) of the
+  source image; default is the whole image `{0, 0, 1, 1}` (omitted). Valid
+  when all values are finite, `width` and `height` are above 0, `left` and
+  `top` are not negative and `left + width` and `top + height` are at most 1
+  (within a 1e-9 tolerance). Any other value is ignored (the whole image is
+  shown) and kept raw. Missing keys read as their default.
+
+### Groups
+
+The `geometry` of a group's children is in **slide coordinates**, not
+relative to the group. A group's own `geometry` is the axis-aligned bounding
+box of its children's rotated bounds, and its `rotation` is 0; editors
+maintain this when they move, resize or regroup. Readers MUST NOT apply a
+group's geometry (position, size, rotation or flip) to its children when
+drawing or hit testing.
 
 ### Unknown keys: the `u:` prefix
 
