@@ -13,4 +13,21 @@ abstract final class FreenoteIcons {
   static const IconData play = LucideIcons.play;
   static const IconData sidebarLeft = LucideIcons.panelLeft;
   static const IconData sidebarRight = LucideIcons.panelRight;
+
+  // Insert and Arrange.
+  static const IconData text = LucideIcons.type;
+  static const IconData shape = LucideIcons.square;
+  static const IconData image = LucideIcons.image;
+  static const IconData group = LucideIcons.group;
+  static const IconData ungroup = LucideIcons.ungroup;
+  static const IconData bringToFront = LucideIcons.bringToFront;
+  static const IconData sendToBack = LucideIcons.sendToBack;
+  static const IconData lock = LucideIcons.lock;
+
+  // Shape presets (the rectangle is [shape]).
+  static const IconData shapeEllipse = LucideIcons.circle;
+  static const IconData shapeTriangle = LucideIcons.triangle;
+  static const IconData shapeStar = LucideIcons.star;
+  static const IconData shapeArrow = LucideIcons.arrowRight;
+  static const IconData shapeLine = LucideIcons.minus;
 }

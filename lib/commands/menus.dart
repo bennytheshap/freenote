@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:macos_ui/macos_ui.dart';
 
+import '../app/app_state.dart';
+import '../document/object_commands.dart';
 import '../document/recent_files.dart';
 import 'commands.dart';
 
@@ -25,8 +27,49 @@ final class _Recents extends _Entry {
   const _Recents();
 }
 
+/// An item that calls [AppState] directly instead of a [CommandId] (shape
+/// presets, align, distribute), as Open Recent does. [run] guards itself;
+/// [enabled] mirrors that guard for the menu.
+final class _Act extends _Entry {
+  const _Act(this.label, this.enabled, this.run);
+  final String label;
+  final bool Function(AppState app) enabled;
+  final void Function(AppState app) run;
+}
+
+/// A submenu: groups of entries separated by dividers.
+final class _Sub extends _Entry {
+  const _Sub(this.label, this.groups);
+  final String label;
+  final List<List<_Entry>> groups;
+}
+
 /// A menu is a list of groups; groups are separated by dividers.
 typedef _Menu = ({String label, List<List<_Entry>> groups});
+
+/// Insert > Shape: (label, preset key of `kShapeDefaults`).
+const _shapes = [
+  ('Rectangle', 'rectangle'),
+  ('Rounded Rectangle', 'rounded_rectangle'),
+  ('Ellipse', 'ellipse'),
+  ('Triangle', 'triangle'),
+  ('Arrow', 'arrow'),
+  ('Star', 'star'),
+  ('Line', 'line'),
+];
+
+const _aligns = [
+  ('Left', ObjectAlign.left),
+  ('Center', ObjectAlign.centerH),
+  ('Right', ObjectAlign.right),
+  ('Top', ObjectAlign.top),
+  ('Middle', ObjectAlign.centerV),
+  ('Bottom', ObjectAlign.bottom),
+];
+
+bool _canInsert(AppState app) => app.canInsertObjects;
+bool _canAlign(AppState app) => app.canAlign;
+bool _canDistribute(AppState app) => app.canDistribute;
 
 List<_Menu> _structure(TargetPlatform platform) {
   final mac = platform == TargetPlatform.macOS;
@@ -92,6 +135,55 @@ List<_Menu> _structure(TargetPlatform platform) {
           const _Cmd(CommandId.newSlide),
           const _Cmd(CommandId.duplicateSlide),
           const _Cmd(CommandId.skipSlide),
+        ],
+      ],
+    ),
+    (
+      label: 'Insert',
+      groups: [
+        [const _Cmd(CommandId.insertText), const _Cmd(CommandId.insertImage)],
+        [
+          _Sub('Shape', [
+            [
+              for (final (label, preset) in _shapes)
+                _Act(label, _canInsert, (app) => app.insertShape(preset)),
+            ],
+          ]),
+        ],
+      ],
+    ),
+    (
+      label: 'Arrange',
+      groups: [
+        [
+          const _Cmd(CommandId.bringToFront),
+          const _Cmd(CommandId.bringForward),
+          const _Cmd(CommandId.sendBackward),
+          const _Cmd(CommandId.sendToBack),
+        ],
+        [const _Cmd(CommandId.group), const _Cmd(CommandId.ungroup)],
+        [const _Cmd(CommandId.lock), const _Cmd(CommandId.unlock)],
+        [
+          _Sub('Align Objects', [
+            [
+              for (final (label, a) in _aligns)
+                _Act(label, _canAlign, (app) => app.align(a)),
+            ],
+          ]),
+          _Sub('Distribute Objects', [
+            [
+              _Act(
+                'Horizontally',
+                _canDistribute,
+                (app) => app.distribute(Axis.horizontal),
+              ),
+              _Act(
+                'Vertically',
+                _canDistribute,
+                (app) => app.distribute(Axis.vertical),
+              ),
+            ],
+          ]),
         ],
       ],
     ),
@@ -166,6 +258,8 @@ List<PlatformMenuItem> _platformMenus(
   FreenoteCommands commands,
   TargetPlatform platform,
 ) {
+  final app = commands.app;
+  late final List<PlatformMenuItem> Function(List<List<_Entry>>) groups;
   PlatformMenuItem item(_Entry e) => switch (e) {
     _Cmd(:final id) => PlatformMenuItem(
       label: commands.label(id),
@@ -174,17 +268,23 @@ List<PlatformMenuItem> _platformMenus(
     ),
     _Provided(:final type) => PlatformProvidedMenuItem(type: type),
     _Recents() => _recentMenu(commands),
+    _Act(:final label, :final enabled, :final run) => PlatformMenuItem(
+      label: label,
+      onSelected: enabled(app) ? () => run(app) : null,
+    ),
+    _Sub(:final label, groups: final g) => PlatformMenu(
+      label: label,
+      menus: groups(g),
+    ),
   };
+  groups = (gs) => [
+    for (final g in gs)
+      if (g.isNotEmpty)
+        PlatformMenuItemGroup(members: [for (final e in g) item(e)]),
+  ];
   return [
     for (final m in _structure(platform))
-      PlatformMenu(
-        label: m.label,
-        menus: [
-          for (final g in m.groups)
-            if (g.isNotEmpty)
-              PlatformMenuItemGroup(members: [for (final e in g) item(e)]),
-        ],
-      ),
+      PlatformMenu(label: m.label, menus: groups(m.groups)),
   ];
 }
 
@@ -468,21 +568,7 @@ class _Panel extends StatelessWidget {
                     color: theme.dividerColor,
                   ),
                 for (final e in groups[i])
-                  if (e case _Recents())
-                    _RecentsRow(commands: commands, onDone: onDone)
-                  else if (e case _Cmd(:final id))
-                    _Row(
-                      label: commands.label(id),
-                      hint: switch (commands.shortcut(id, platform)) {
-                        final a? => _hint(a, platform),
-                        null => null,
-                      },
-                      enabled: commands.isEnabled(id),
-                      onTap: () {
-                        onDone();
-                        commands.run(id);
-                      },
-                    ),
+                  ?_entryRow(e, commands, platform, onDone),
               ],
             ],
           ),
@@ -553,33 +639,129 @@ class _RowState extends State<_Row> {
   }
 }
 
-/// The in-window Open Recent row: opens a submenu to its right on hover or
-/// tap, listing the recents and Clear Menu.
-class _RecentsRow extends StatefulWidget {
-  const _RecentsRow({required this.commands, required this.onDone});
+/// One row of an in-window menu or submenu, or null for an entry that has
+/// no in-window form (platform-provided items).
+Widget? _entryRow(
+  _Entry e,
+  FreenoteCommands commands,
+  TargetPlatform platform,
+  VoidCallback onDone,
+) {
+  _RowSpec spec(_Entry e) => switch (e) {
+    _Cmd(:final id) => (
+      label: commands.label(id),
+      hint: switch (commands.shortcut(id, platform)) {
+        final a? => _hint(a, platform),
+        null => null,
+      },
+      enabled: commands.isEnabled(id),
+      onTap: () => commands.run(id),
+    ),
+    _Act(:final label, :final enabled, :final run) => (
+      label: label,
+      hint: null,
+      enabled: enabled(commands.app),
+      onTap: () => run(commands.app),
+    ),
+    _ => throw ArgumentError.value(e, 'e', 'not a leaf entry'),
+  };
+  switch (e) {
+    case _Provided():
+      return null;
+    case _Recents():
+      return _recentsRow(commands, onDone);
+    case _Sub(:final label, :final groups):
+      return _SubmenuRow(
+        label: label,
+        groups: [
+          for (final g in groups)
+            if (g.isNotEmpty) [for (final x in g) spec(x)],
+        ],
+        onDone: onDone,
+      );
+    case _Cmd() || _Act():
+      final r = spec(e);
+      return _Row(
+        label: r.label,
+        hint: r.hint,
+        enabled: r.enabled,
+        onTap: () {
+          onDone();
+          r.onTap();
+        },
+      );
+  }
+}
 
-  final FreenoteCommands commands;
+/// A submenu row's item: what it shows and does.
+typedef _RowSpec = ({
+  String label,
+  String? hint,
+  bool enabled,
+  VoidCallback onTap,
+});
+
+/// The in-window Open Recent row: the recents, a divider, Clear Menu.
+Widget _recentsRow(FreenoteCommands commands, VoidCallback onDone) {
+  final app = commands.app;
+  final recents = app.services.recents;
+  final items = recents?.items ?? const <RecentFile>[];
+  final labels = recentLabels(items);
+  return _SubmenuRow(
+    label: 'Open Recent',
+    groups: [
+      if (items.isNotEmpty)
+        [
+          for (var i = 0; i < items.length; i++)
+            (
+              label: labels[i],
+              hint: null,
+              enabled: commands.isEnabled(CommandId.open),
+              onTap: () => app.openRecent(items[i]),
+            ),
+        ],
+      [
+        (
+          label: 'Clear Menu',
+          hint: null,
+          enabled: items.isNotEmpty,
+          onTap: () => recents?.clear(),
+        ),
+      ],
+    ],
+    onDone: onDone,
+  );
+}
+
+/// An in-window row that opens a submenu to its right on tap, listing
+/// [groups] separated by dividers. Choosing an item closes the whole menu
+/// ([onDone]) and then runs it.
+class _SubmenuRow extends StatefulWidget {
+  const _SubmenuRow({
+    required this.label,
+    required this.groups,
+    required this.onDone,
+  });
+
+  final String label;
+  final List<List<_RowSpec>> groups;
   final VoidCallback onDone;
 
   @override
-  State<_RecentsRow> createState() => _RecentsRowState();
+  State<_SubmenuRow> createState() => _SubmenuRowState();
 }
 
-class _RecentsRowState extends State<_RecentsRow> {
+class _SubmenuRowState extends State<_SubmenuRow> {
   final _controller = MenuController();
 
   @override
   Widget build(BuildContext context) {
-    final app = widget.commands.app;
-    final recents = app.services.recents;
-    final items = recents?.items ?? const <RecentFile>[];
-    final labels = recentLabels(items);
     final theme = MacosTheme.of(context);
+    final groups = widget.groups;
     return RawMenuAnchor(
       controller: _controller,
-      overlayBuilder: (context, info) => Positioned(
-        left: info.anchorRect.right,
-        top: info.anchorRect.top - 4,
+      overlayBuilder: (context, info) => CustomSingleChildLayout(
+        delegate: _SubmenuLayout(info.anchorRect),
         child: TapRegion(
           groupId: info.tapRegionGroupId,
           child: DefaultTextStyle(
@@ -604,34 +786,27 @@ class _RecentsRowState extends State<_RecentsRow> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (var i = 0; i < items.length; i++)
-                      _Row(
-                        label: labels[i],
-                        hint: null,
-                        enabled: widget.commands.isEnabled(CommandId.open),
-                        onTap: () {
-                          widget.onDone();
-                          app.openRecent(items[i]);
-                        },
-                      ),
-                    if (items.isNotEmpty)
-                      Container(
-                        height: 1,
-                        margin: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 8,
+                    for (var i = 0; i < groups.length; i++) ...[
+                      if (i > 0)
+                        Container(
+                          height: 1,
+                          margin: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: 8,
+                          ),
+                          color: theme.dividerColor,
                         ),
-                        color: theme.dividerColor,
-                      ),
-                    _Row(
-                      label: 'Clear Menu',
-                      hint: null,
-                      enabled: items.isNotEmpty,
-                      onTap: () {
-                        widget.onDone();
-                        recents?.clear();
-                      },
-                    ),
+                      for (final r in groups[i])
+                        _Row(
+                          label: r.label,
+                          hint: r.hint,
+                          enabled: r.enabled,
+                          onTap: () {
+                            widget.onDone();
+                            r.onTap();
+                          },
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -640,11 +815,38 @@ class _RecentsRowState extends State<_RecentsRow> {
         ),
       ),
       builder: (context, controller, _) => _Row(
-        label: 'Open Recent',
+        label: widget.label,
         hint: '\u25B8',
         enabled: true,
         onTap: () => controller.isOpen ? controller.close() : controller.open(),
       ),
     );
   }
+}
+
+/// Places a submenu to the right of its row, or to the left when it would
+/// run off the right edge, and keeps it inside the window vertically.
+class _SubmenuLayout extends SingleChildLayoutDelegate {
+  _SubmenuLayout(this.anchor);
+
+  final Rect anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    var x = anchor.right;
+    if (x + child.width > size.width) {
+      x = (anchor.left - child.width).clamp(0, size.width).toDouble();
+    }
+    final y = (anchor.top - 4)
+        .clamp(0, (size.height - child.height).clamp(0, size.height))
+        .toDouble();
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(_SubmenuLayout old) => old.anchor != anchor;
 }
