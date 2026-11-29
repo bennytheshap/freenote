@@ -153,15 +153,79 @@ holding the model value's JSON shape (without `type_identifier`s).
   `placeholder_type`, `placeholder_ext` (extra `placeholder_info` keys),
   `is_visible`, `slide_object_ext` (extra slide-object keys), `position`
   (`{"x", "y"}` plus extra keys), `size`, `rotation`, `opacity`, `locked`,
-  `geometry_ext` (extra geometry keys).
-- **textbox**: `text`, `fill`, `stroke`.
+  `geometry_ext` (extra geometry keys), `flip` (`{"horizontal": bool,
+  "vertical": bool}`; its own register, written only when at least one is
+  true).
+- **textbox**: `text`, `fill`, `stroke`, `auto_grow` (bool; written only
+  when `false`).
 - **shape**: `path`, `fill`, `stroke`, `shadow`, `text`, `preset_identifier`.
-- **image**: `resource`, `mask`, `stroke`, `shadow`, `description`.
+- **image**: `resource`, `mask`, `stroke`, `shadow`, `description`, `crop`
+  (written only when not the whole image).
 - **unknown variant**: `unknown_raw`, the variant's value from `main.json`,
   kept verbatim.
 
 The `*_ext` registers and `unknown_raw` hold values (maps or any JSON); they
 are written only when non-empty.
+
+### Optional text fields (omitted when default)
+
+These keys are optional and written only when they differ from the default,
+so files that never use them are unchanged and older 1.x readers keep them
+as unknown data:
+
+- paragraph properties `list_style`: `none` (default, omitted), `bullet`,
+  `number` or `letter`. A name this version does not know reads as `none`
+  and the raw value is kept and written back.
+- paragraph properties `line_spacing`: a number, finite and greater than 0
+  (a multiple of the natural line height; default `1.0`, omitted). Any
+  other value is ignored (1.0 applies) and kept raw.
+- textbox `auto_grow`: boolean, default `true` (omitted); written only as
+  `false`.
+
+- geometry `flip_horizontal` / `flip_vertical`: booleans, default `false`
+  (omitted); written only as `true`. The object is mirrored about its
+  centre, before rotation. In the store they are one `flip` register,
+  independent of `position`, `size` and `rotation`, so a concurrent move and
+  flip both apply. A non-boolean value is ignored (not flipped) and kept raw.
+- image `crop`: `{"left", "top", "width", "height"}`, fractions (0–1) of the
+  source image; default is the whole image `{0, 0, 1, 1}` (omitted). Valid
+  when all values are finite, `width` and `height` are above 0, `left` and
+  `top` are not negative and `left + width` and `top + height` are at most 1
+  (within a 1e-9 tolerance). Any other value is ignored (the whole image is
+  shown) and kept raw. Missing keys read as their default. Other keys
+  inside the `crop` object are kept and written back unchanged (a crop that
+  is the whole image but carries such keys is still written).
+
+### Groups
+
+The `geometry` of a group's children is in **slide coordinates**, not
+relative to the group. A group's own `geometry` is the axis-aligned bounding
+box of its children's rotated bounds, and its `rotation` is 0; editors
+maintain this when they move, resize or regroup. Readers MUST NOT apply a
+group's geometry (position, size, rotation or flip) to its children when
+drawing or hit testing.
+
+### Shape presets
+
+A shape's `path` is `{"preset": name, "params": {name: number}}`. Params are
+plain numbers; a missing param takes the preset's default and an unknown
+preset is drawn as `rectangle`. The core stores names and numbers only; the
+geometry lives in the renderer. Fractions are of the object's box (so they
+survive resizing); `corner_radius` is a fraction of the shorter side.
+
+| Preset | Params (default) |
+|---|---|
+| `rectangle`, `ellipse`, `triangle`, `right_triangle` | none |
+| `rounded_rectangle` | `corner_radius` 0.2 (0-0.5) |
+| `polygon` | `sides` 5 (3-12, integer) |
+| `star` | `points` 5 (3-12, integer), `inner_ratio` 0.45 (0.05-0.95) |
+| `arrow` | `head_ratio` 0.4 (0.05-0.95) |
+| `double_arrow` | `head_ratio` 0.3 (0.05-0.95), per head |
+| `callout` | `corner_radius` 0.1 (0-0.5), `tail_x` 0.25, `tail_y` 1.25 (tail tip, may lie outside the box) |
+| `line` | `x1` 0, `y1` 0, `x2` 1, `y2` 0 (end points), `start_end` 0, `end_end` 0 (0 none, 1 arrow, 2 circle, 3 square) |
+
+Out-of-range values are clamped by readers to the ranges above; non-finite
+values read as the default.
 
 ### Unknown keys: the `u:` prefix
 

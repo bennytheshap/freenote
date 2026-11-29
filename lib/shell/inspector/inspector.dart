@@ -6,8 +6,12 @@ import 'package:macos_ui/macos_ui.dart';
 import '../../app/app_state.dart';
 import '../../app/scope.dart';
 import '../../document/selection.dart';
+import 'arrange_panel.dart';
 import 'document_inspector.dart';
+import 'image_panel.dart';
 import 'slide_inspector.dart';
+import 'style_panel.dart';
+import 'text_panel.dart';
 
 /// What the Format inspector is formatting.
 enum InspectorContext { none, slide, text, shape, image, multiple }
@@ -83,9 +87,17 @@ class Inspector extends StatelessWidget {
         if (tabs.isEmpty) return const _Hint('Nothing selected.');
         return _TabbedPanel(
           tabs: tabs,
-          bodyFor: (tab) => tab == 'Slide' && session != null
-              ? SlideInspector(session: session)
-              : _Hint(tab),
+          bodyFor: (tab) => switch (tab) {
+            'Slide' when session != null => SlideInspector(session: session),
+            'Style' when session != null => StylePanel(session: session),
+            'Text' when session != null => TextPanel(
+              session: session,
+              app: app,
+            ),
+            'Image' when session != null => ImagePanel(session: session),
+            'Arrange' when session != null => ArrangePanel(session: session),
+            _ => _Hint(tab),
+          },
         );
       case InspectorMode.animate:
         return _TabbedPanel(

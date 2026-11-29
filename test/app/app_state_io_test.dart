@@ -12,6 +12,7 @@ import 'package:freenote/shell/alerts.dart';
 import 'package:freenote_core/freenote_core.dart';
 // ignore: implementation_imports
 import 'package:freenote_core/src/format/atomic_write.dart' show writeFileVia;
+import 'package:path/path.dart' as p;
 
 import '../support/fakes.dart';
 
@@ -26,7 +27,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  String at(String name) => '${dir.path}/$name';
+  String at(String name) => p.join(dir.path, name);
 
   AppState makeApp(
     DocumentSession? s, {
@@ -103,7 +104,7 @@ void main() {
     expect(alerts.errors.single.reason, 'Disk full');
     expect(s.isDirty, isTrue);
     expect(File(path).readAsBytesSync(), before);
-    expect(dir.listSync().map((e) => e.path.split('/').last), ['b.freenote']);
+    expect(dir.listSync().map((e) => p.basename(e.path)), ['b.freenote']);
   });
 
   test('edits during save keep document dirty', () async {
@@ -352,7 +353,7 @@ void main() {
       final s = await savedSession('a.freenote');
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       await app.save();
       final onDisk = decodeFreenote(
         File(at('a.freenote')).readAsBytesSync(),
@@ -372,7 +373,7 @@ void main() {
       final s = await savedSession('a.freenote');
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       await app.newDocument();
       final onDisk = decodeFreenote(
         File(at('a.freenote')).readAsBytesSync(),
@@ -392,7 +393,7 @@ void main() {
       final s = DocumentSession.untitled();
       final app = makeApp(s);
       final slide = s.presentation.slides.first.id;
-      app.notes.pending = () => s.setNotes(slide, 'typed notes');
+      app.editors.register('test', () => s.setNotes(slide, 'typed notes'));
       alerts.keepAnswers.add(KeepChoice.cancel);
       await app.newDocument();
       expect(alerts.keepCalls, 1);
@@ -487,7 +488,7 @@ void main() {
       final s = await savedSession('a.freenote');
       final app = makeApp(s);
       addSlide(s);
-      await app.openPath('${dir.path}/./a.freenote');
+      await app.openPath(p.join(dir.path, '.', 'a.freenote'));
       expect(app.session, same(s));
       expect(s.isDirty, isTrue);
       expect(s.presentation.slides.length, 2);

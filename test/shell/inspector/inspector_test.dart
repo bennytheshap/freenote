@@ -10,6 +10,8 @@ import 'package:freenote/shell/canvas/canvas_viewport.dart';
 import 'package:freenote/shell/canvas/slide_view.dart';
 import 'package:freenote/shell/inspector/document_inspector.dart';
 import 'package:freenote/shell/inspector/inspector.dart';
+import 'package:freenote/shell/inspector/style_panel.dart';
+import 'package:freenote/shell/inspector/text_panel.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
 
@@ -296,22 +298,21 @@ void main() {
     }).id;
     s.select(ObjectSelection(slide.id, {idOf('text')}));
     await pumpInspector(t, session: s);
-    // First tab selected: tab label plus body hint.
-    expect(find.text('Style'), findsNWidgets(2));
+    // First tab selected: Style panel shown.
+    expect(find.byType(StylePanel), findsOneWidget);
     expect(find.text('Arrange'), findsOneWidget);
-    // Non-Slide bodies show the panel name in secondary text.
     await t.tap(find.text('Text'));
     await t.pump();
-    expect(find.text('Text'), findsNWidgets(2));
+    expect(find.byType(TextPanel), findsOneWidget);
 
     s.select(ObjectSelection(slide.id, {idOf('shape')}));
     await t.pump();
-    expect(find.text('Text'), findsNWidgets(2));
+    expect(find.byType(TextPanel), findsOneWidget);
 
     s.select(ObjectSelection(slide.id, {idOf('image')}));
     await t.pump();
-    // 'Text' no longer exists: back to the first tab (label plus body).
-    expect(find.text('Style'), findsNWidgets(2));
+    // 'Text' no longer exists: back to the first tab (Style).
+    expect(find.byType(StylePanel), findsOneWidget);
     expect(find.text('Image'), findsOneWidget);
     expect(find.text('Text'), findsNothing);
   });

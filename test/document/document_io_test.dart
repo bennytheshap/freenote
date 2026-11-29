@@ -7,6 +7,7 @@ import 'package:freenote/document/document_io.dart';
 import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/file_dialogs.dart';
 import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/fakes.dart';
 
@@ -15,7 +16,7 @@ void main() {
   setUp(() => dir = Directory.systemTemp.createTempSync('freenote_io'));
   tearDown(() => dir.deleteSync(recursive: true));
 
-  String at(String name) => '${dir.path}/$name';
+  String at(String name) => p.join(dir.path, name);
 
   test('save then open round-trips the presentation and log', () async {
     final s = DocumentSession.untitled();

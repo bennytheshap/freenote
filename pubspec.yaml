@@ -19,6 +19,7 @@ dependencies:
   macos_secure_bookmarks: ^0.3.0
   lucide_icons_flutter: ^4.0.5
   path: ^1.9.0
+  desktop_drop: ^0.8.4
   freenote_core: ^0.1.0
 
 dev_dependencies:

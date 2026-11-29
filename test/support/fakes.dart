@@ -12,6 +12,10 @@ final class FakeFileDialogs implements FileDialogs {
   final List<String?> openAnswers = [];
   final List<String?> saveAnswers = [];
   final List<String> suggestedNames = [];
+  final List<PickedImage?> imageAnswers = [];
+
+  /// When set, [pickImage] throws it (a panel that failed).
+  Object? pickError;
 
   @override
   Future<String?> pickOpen({required List<String> extensions}) async =>
@@ -22,6 +26,13 @@ final class FakeFileDialogs implements FileDialogs {
     suggestedNames.add(suggestedName);
     return saveAnswers.isEmpty ? null : saveAnswers.removeAt(0);
   }
+
+  @override
+  Future<PickedImage?> pickImage() async {
+    final error = pickError;
+    if (error != null) throw error;
+    return imageAnswers.isEmpty ? null : imageAnswers.removeAt(0);
+  }
 }
 
 /// Records every alert and answers [keepNewPresentation] from [keepAnswers].
@@ -30,6 +41,7 @@ final class RecordingAlerts implements AlertPresenter {
   final List<String> notFounds = [];
   final List<(String, FidelityReport)> fidelities = [];
   final List<KeepChoice> keepAnswers = [];
+  final List<(String, String)> messages = [];
   int keepCalls = 0;
 
   @override
@@ -41,6 +53,10 @@ final class RecordingAlerts implements AlertPresenter {
   @override
   Future<void> fidelity(String fileName, FidelityReport r) async =>
       fidelities.add((fileName, r));
+
+  @override
+  Future<void> message(String title, String detail) async =>
+      messages.add((title, detail));
 
   @override
   Future<KeepChoice> keepNewPresentation() async {

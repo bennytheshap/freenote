@@ -10,6 +10,9 @@ abstract final class FreenoteTheme {
   static const inspectorBackground = Color(0xFFF7F7F7);
   static const selectionAccent = Color(0xFF2F7CF6);
 
+  /// Smart guides and equal-spacing marks while dragging.
+  static const guideColor = Color(0xFFFFB800);
+
   static MacosThemeData light() {
     const inter = TextStyle(fontFamily: fontFamily);
     final typography = MacosTypography.darkOpaque().merge(

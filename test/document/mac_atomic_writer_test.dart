@@ -7,6 +7,7 @@ import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/mac_atomic_writer.dart';
 import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/main.dart' as app_main;
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -53,7 +54,7 @@ void main() {
       final s = DocumentSession.untitled();
       addTearDown(s.dispose);
       await expectLater(
-        io.save(s.toDocument(), '${dir.path}/a.freenote'),
+        io.save(s.toDocument(), p.join(dir.path, 'a.freenote')),
         throwsA(
           isA<DocumentIoException>()
               .having((e) => e.saving, 'saving', isTrue)
@@ -64,13 +65,13 @@ void main() {
               ),
         ),
       );
-      expect(File('${dir.path}/a.freenote').existsSync(), isFalse);
+      expect(File(p.join(dir.path, 'a.freenote')).existsSync(), isFalse);
     },
   );
 
   test('without the native channel it falls back to the Dart writer', () async {
     // No handler registered: invokeMethod throws MissingPluginException.
-    final path = '${dir.path}/a.freenote';
+    final path = p.join(dir.path, 'a.freenote');
     await MacAtomicWriter().write(path, Uint8List.fromList([7, 8]));
     expect(File(path).readAsBytesSync(), [7, 8]);
   });
@@ -90,7 +91,10 @@ void main() {
     );
     final s = DocumentSession.untitled();
     addTearDown(s.dispose);
-    await services.io.save(s.toDocument(), '${dir.path}/a.freenote');
-    expect(calls, Platform.isMacOS ? ['${dir.path}/a.freenote'] : isEmpty);
+    await services.io.save(s.toDocument(), p.join(dir.path, 'a.freenote'));
+    expect(
+      calls,
+      Platform.isMacOS ? [p.join(dir.path, 'a.freenote')] : isEmpty,
+    );
   });
 }

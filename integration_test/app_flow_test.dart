@@ -1,66 +1,21 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:freenote/app/app.dart';
-import 'package:freenote/app/app_state.dart';
 import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/mac_atomic_writer.dart';
-import 'package:freenote/document/recent_files.dart';
-import 'package:freenote/main.dart' as app_main;
+import 'package:freenote/shell/plain_shell.dart';
 import 'package:freenote/shell/toolbar.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../test/support/fakes.dart';
-
-/// Starts the app the way `main` does, against a throwaway support directory,
-/// in-memory preferences and plain-path bookmarks (a temp path needs no
-/// user-granted access, so the real security-scoped store is not involved).
-Future<AppState> launch(
-  WidgetTester t, {
-  required Directory support,
-  required FakeFileDialogs dialogs,
-}) async {
-  final key = GlobalKey<NavigatorState>();
-  final services = await app_main.createServices(
-    dialogs: dialogs,
-    supportDirectory: support,
-    prefs: SharedPreferencesAsync(),
-    bookmarks: const PlainPathBookmarkStore(),
-    navigatorKey: key,
-  );
-  final state = await app_main.createAppState(services);
-  await t.pumpWidget(FreenoteApp(navigatorKey: key, state: state));
-  await t.pump(const Duration(milliseconds: 100));
-  return state;
-}
-
-/// Presses [key] with Cmd (and optionally Shift) held, through the real key
-/// event path, so the app's Shortcuts map dispatches it.
-Future<void> chord(
-  WidgetTester t,
-  LogicalKeyboardKey key, {
-  bool shift = false,
-}) async {
-  await t.sendKeyDownEvent(LogicalKeyboardKey.meta);
-  if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
-  await t.sendKeyEvent(key);
-  if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
-  await t.sendKeyUpEvent(LogicalKeyboardKey.meta);
-  await t.pump(const Duration(milliseconds: 200));
-}
-
-Future<void> waitFor(WidgetTester t, bool Function() done) async {
-  for (var i = 0; i < 100 && !done(); i++) {
-    await t.pump(const Duration(milliseconds: 100));
-  }
-  expect(done(), isTrue, reason: 'condition not reached in time');
-}
+import 'support/harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -73,13 +28,13 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     tmp = Directory.systemTemp.createTempSync('freenote_flow');
-    support = Directory('${tmp.path}/support')..createSync();
+    support = Directory(p.join(tmp.path, 'support'))..createSync();
     dialogs = FakeFileDialogs();
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
   testWidgets('new → edit → save → close → reopen from recents', (t) async {
-    final file = '${tmp.path}/Talk.freenote';
+    final file = p.join(tmp.path, 'Talk.freenote');
     dialogs.saveAnswers.add(file);
     final state = await launch(t, support: support, dialogs: dialogs);
 
@@ -142,7 +97,7 @@ void main() {
     await chord(t, LogicalKeyboardKey.keyN, shift: true);
     expect(first.session!.presentation.slides, hasLength(2));
     // Let the autosaver write the recovery file.
-    final recovery = Directory('${support.path}/Autosave');
+    final recovery = Directory(p.join(support.path, 'Autosave'));
     await waitFor(
       t,
       () =>
@@ -153,34 +108,46 @@ void main() {
     // "Crash": throw the running app away without any quit flow, and start
     // again from scratch with the same support directory.
     await t.pumpWidget(const SizedBox.shrink());
+    // Its timers (autosave) must not outlive it into the relaunch.
+    first.dispose();
     final second = await launch(t, support: support, dialogs: dialogs);
     expect(second.session, isNotNull);
     expect(second.session!.presentation.slides, hasLength(2));
     expect(FreenoteToolBar.titleFor(second), 'Untitled — Edited');
-    expect(find.byType(MacosWindow), findsWidgets);
+    expect(
+      defaultTargetPlatform == TargetPlatform.macOS
+          ? find.byType(MacosWindow)
+          : find.byType(PlainToolbar),
+      findsWidgets,
+    );
     second.dispose();
   });
 
-  testWidgets('the native writer creates, replaces and reports errors', (
-    t,
-  ) async {
-    // Must reach the Runner's channel: no fallback to the Dart writer.
-    final writer = MacAtomicWriter(
-      fallback: (_, _) => throw StateError('native writer not registered'),
-    );
-    final path = '${tmp.path}/w.freenote';
-    await writer.write(path, Uint8List.fromList([1, 2, 3]));
-    expect(File(path).readAsBytesSync(), [1, 2, 3]);
-    await writer.write(path, Uint8List.fromList([4, 5]));
-    expect(File(path).readAsBytesSync(), [4, 5]);
-    // Nothing is left beside the file.
-    expect(tmp.listSync().map((e) => e.path.split('/').last).toSet(), {
-      'support',
-      'w.freenote',
-    });
-    await expectLater(
-      writer.write('${tmp.path}/missing/w.freenote', Uint8List(1)),
-      throwsA(isA<FileSystemException>()),
-    );
-  });
+  testWidgets(
+    'the native writer creates, replaces and reports errors',
+    (t) async {
+      // Must reach the Runner's channel: no fallback to the Dart writer.
+      final writer = MacAtomicWriter(
+        fallback: (_, _) => throw StateError('native writer not registered'),
+      );
+      final path = p.join(tmp.path, 'w.freenote');
+      await writer.write(path, Uint8List.fromList([1, 2, 3]));
+      expect(File(path).readAsBytesSync(), [1, 2, 3]);
+      await writer.write(path, Uint8List.fromList([4, 5]));
+      expect(File(path).readAsBytesSync(), [4, 5]);
+      // Nothing is left beside the file.
+      expect(tmp.listSync().map((e) => p.basename(e.path)).toSet(), {
+        'support',
+        'w.freenote',
+      });
+      await expectLater(
+        writer.write(p.join(tmp.path, 'missing', 'w.freenote'), Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+    // macOS only: the channel is registered only by the macOS Runner;
+    // Windows and Linux use the Dart writer, covered by freenote_core's
+    // atomic_write_test. (testWidgets' skip takes no reason string.)
+    skip: !Platform.isMacOS,
+  );
 }

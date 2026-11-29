@@ -2,14 +2,22 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Axis, Offset;
 import 'package:freenote_core/freenote_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../canvas/media_images.dart';
+import '../canvas/text_edit/text_edit_handle.dart';
 import '../document/document_io.dart';
 import '../document/document_session.dart';
+import '../document/file_dialogs.dart' show PickedImage;
+import '../document/image_inserter.dart';
+import '../document/object_clipboard.dart';
+import '../document/object_commands.dart';
 import '../document/recent_files.dart';
+import '../document/selection.dart';
 import '../shell/alerts.dart';
-import '../shell/notes/notes_controller.dart';
+import 'editor_flush.dart';
 import 'scope.dart';
 
 enum InspectorMode { format, animate, document }
@@ -78,10 +86,10 @@ final class AppState extends ChangeNotifier {
   AppState({DocumentSession? session, AppServices? services})
     : services = services ?? AppServices() {
     _session = session;
-    _session?.addListener(notifyListeners);
+    _session?.addListener(_onSession);
     final auto = this.services.autosaver;
     if (auto != null) {
-      auto.beforeSave = notes.flush;
+      auto.beforeSave = editors.flushAll;
       if (session != null) auto.attach(session);
     }
   }
@@ -96,7 +104,115 @@ final class AppState extends ChangeNotifier {
   PanelState _panels = const PanelState();
   CanvasZoom _zoom = const ZoomFit();
   double _fitScale = 1.0;
-  final NotesController notes = NotesController();
+
+  /// In-progress editors (notes pane, canvas text) to commit before undo,
+  /// save, close, quit and session swaps.
+  final EditorFlush editors = EditorFlush();
+
+  MediaImages _images = MediaImages();
+
+  /// The decoded-image cache shared by the canvas and the thumbnails.
+  MediaImages get images => _images;
+
+  /// The object clipboard. One per app; it outlives session swaps, so
+  /// objects copied in one document paste into the next.
+  final ObjectClipboard clipboard = ObjectClipboard();
+
+  TextEditHandle? _textEdit;
+
+  /// The active canvas text editor, or null. While set, Bold/Italic/
+  /// Underline act on its selection. Set by the canvas text editor.
+  TextEditHandle? get textEdit => _textEdit;
+  set textEdit(TextEditHandle? h) {
+    if (identical(h, _textEdit)) return;
+    _textEdit = h;
+    notifyListeners();
+  }
+
+  ({ObjectId object, bool selectAll})? _textEditRequest;
+
+  /// Asks the canvas to open the text editor on [object] (e.g. a text box
+  /// just inserted, with [selectAll] so typing replaces its placeholder).
+  /// The canvas showing the object's slide takes it with
+  /// [takeTextEditRequest].
+  void requestTextEdit(ObjectId object, {bool selectAll = false}) {
+    _textEditRequest = (object: object, selectAll: selectAll);
+    notifyListeners();
+  }
+
+  /// The pending [requestTextEdit], cleared.
+  ({ObjectId object, bool selectAll})? takeTextEditRequest() {
+    final r = _textEditRequest;
+    _textEditRequest = null;
+    return r;
+  }
+
+  /// The pending [requestTextEdit] without clearing it.
+  ObjectId? get pendingTextEdit => _textEditRequest?.object;
+
+  ObjectId? _cropObject;
+
+  /// The image object currently in crop mode, or null. The single source of
+  /// truth for crop mode: it is cleared (not merely hidden) as soon as the
+  /// selection stops being exactly that one unlocked image, a modal opens
+  /// or the session changes, so crop mode never comes back on its own.
+  ObjectId? get cropObject {
+    if (_cropObject != null && !_cropStillValid()) _cropObject = null;
+    return _cropObject;
+  }
+
+  bool _cropStillValid() {
+    final id = _cropObject;
+    if (id == null || !canCropSelection) return false;
+    final sel = _session!.selection as ObjectSelection;
+    return sel.objects.single == id;
+  }
+
+  /// Session changes: drop a crop mode whose condition no longer holds,
+  /// then tell listeners.
+  void _onSession() {
+    if (_cropObject != null && !_cropStillValid()) _cropObject = null;
+    notifyListeners();
+  }
+
+  /// Whether the current selection can enter crop mode: exactly one unlocked
+  /// [ImageObject] on the focused slide, and no modal open.
+  bool get canCropSelection {
+    final s = _session;
+    if (s == null || modalOpen) return false;
+    final sel = s.selection;
+    if (sel is! ObjectSelection || sel.objects.length != 1) return false;
+    final l = locateObject(s.presentation, sel.objects.single);
+    if (l == null || l.slide?.id != sel.slide) return false;
+    final o = l.object.object;
+    if (o is! ImageObject) return false;
+    return !o.locked && !l.ancestors.any((a) => a.object.locked);
+  }
+
+  /// Enters or leaves crop mode. Passing null leaves crop mode; passing an id
+  /// enters only when [canCropSelection] holds for that id.
+  void setCropObject(ObjectId? id) {
+    if (id != null) {
+      if (!canCropSelection) return;
+      final sel = _session!.selection as ObjectSelection;
+      if (sel.objects.single != id) return;
+    }
+    if (_cropObject == id) return;
+    _cropObject = id;
+    notifyListeners();
+  }
+
+  bool _canvasFocused = false;
+
+  /// Whether the slide canvas holds keyboard focus. Select All, Copy, Cut
+  /// and Paste then act on objects even without an object selection. Set
+  /// by the canvas.
+  bool get canvasFocused => _canvasFocused;
+  set canvasFocused(bool v) {
+    if (v == _canvasFocused) return;
+    _canvasFocused = v;
+    notifyListeners();
+  }
 
   DocumentSession? get session => _session;
   PanelState get panels => _panels;
@@ -127,9 +243,12 @@ final class AppState extends ChangeNotifier {
   void _swap(DocumentSession? next) {
     final old = _session;
     final oldPath = old?.path;
-    old?.removeListener(notifyListeners);
+    old?.removeListener(_onSession);
     _session = next;
-    next?.addListener(notifyListeners);
+    _cropObject = null;
+    _images.clear();
+    _images = MediaImages();
+    next?.addListener(_onSession);
     final auto = services.autosaver;
     if (next == null) {
       auto?.detach();
@@ -159,8 +278,9 @@ final class AppState extends ChangeNotifier {
     }
   }
 
-  // Flows. Each commits uncommitted presenter notes (`notes.flush()`, which
-  // is synchronous) before it captures or replaces the session.
+  // Flows. Each commits text held by in-progress editors
+  // (`editors.flushAll()`, which is synchronous) before it captures or replaces
+  // the session.
 
   bool _swapping = false;
   bool _disposed = false;
@@ -189,6 +309,7 @@ final class AppState extends ChangeNotifier {
 
   void _changeModals(int delta) {
     _modals = (_modals + delta).clamp(0, 1 << 30);
+    if (_modals > 0) _cropObject = null;
     scheduleMicrotask(() {
       if (!_disposed) notifyListeners();
     });
@@ -291,7 +412,7 @@ final class AppState extends ChangeNotifier {
   Future<void> save() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = s.path;
     if (path == null) {
       await saveAs();
@@ -303,7 +424,7 @@ final class AppState extends ChangeNotifier {
   Future<void> saveAs() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = await services.dialogs.pickSave(suggestedName: s.displayName);
     if (path == null || !identical(_session, s)) return;
     if (await _save(s, path)) await _remember(path);
@@ -315,7 +436,7 @@ final class AppState extends ChangeNotifier {
   Future<void> _duplicate() async {
     final s = _session;
     if (s == null) return;
-    notes.flush();
+    editors.flushAll();
     final path = await services.dialogs.pickSave(
       suggestedName: '${s.displayName} copy',
     );
@@ -332,7 +453,7 @@ final class AppState extends ChangeNotifier {
       return;
     }
     final error = await _serialized(() async {
-      notes.flush();
+      editors.flushAll();
       return _write(s.toDocument(), path);
     });
     if (error != null) {
@@ -345,7 +466,7 @@ final class AppState extends ChangeNotifier {
   /// Saves [s] to [path] and records it; alerts and returns false on failure.
   Future<bool> _save(DocumentSession s, String path) async {
     final error = await _serialized(() async {
-      notes.flush();
+      editors.flushAll();
       // Taken together, before any await: [revision] is exactly the state
       // [toDocument] captures, so edits made during the write stay dirty.
       final previous = s.path;
@@ -393,7 +514,7 @@ final class AppState extends ChangeNotifier {
   Future<bool> _retireCurrent() async {
     final s = _session;
     if (s == null) return true;
-    notes.flush();
+    editors.flushAll();
     var path = s.path;
     if (path == null) {
       // Pristine: autosave never writes for an unchanged session, so there
@@ -420,12 +541,12 @@ final class AppState extends ChangeNotifier {
       }
     }
     for (var i = 0; i < _maxRetireSaves; i++) {
-      notes.flush();
+      editors.flushAll();
       if (!identical(_session, s)) return false;
       if (!s.isDirty) return true;
       if (!await _save(s, path)) return false;
     }
-    notes.flush();
+    editors.flushAll();
     if (identical(_session, s) && !s.isDirty) return true;
     if (identical(_session, s)) {
       await services.alerts.error(
@@ -449,7 +570,7 @@ final class AppState extends ChangeNotifier {
     return _serialized(() => recovery.discard(session.sessionId));
   }
 
-  /// The quit flow: commits notes, writes any pending autosave, then settles
+  /// The quit flow: commits editors, writes any pending autosave, then settles
   /// the current session exactly as [close] does (a saved document is saved
   /// if it changed; an untitled one with edits asks Delete/Cancel/Save…).
   /// True means the app may exit; false means the user cancelled, a save
@@ -461,7 +582,7 @@ final class AppState extends ChangeNotifier {
     if (_swapping) return false;
     _setSwapping(true);
     try {
-      notes.flush();
+      editors.flushAll();
       await services.autosaver?.flush();
       return await _retireCurrent();
     } on Object catch (e) {
@@ -482,6 +603,86 @@ final class AppState extends ChangeNotifier {
     }
   }
 
+  // Object insertion and arrangement. Menu items call these directly (as
+  // Open Recent calls [openRecent]), so each guards itself like
+  // [FreenoteCommands.isEnabled] would.
+
+  /// Whether objects can be inserted now: a slide is focused, no alert or
+  /// sheet is up and no flow is running.
+  bool get canInsertObjects =>
+      !modalOpen && !busy && _session?.focusedSlide != null;
+
+  bool get canAlign => !modalOpen && (_session?.canAlign ?? false);
+
+  bool get canDistribute => !modalOpen && (_session?.canDistribute ?? false);
+
+  /// Inserts a [preset] shape (a key of `kShapeDefaults`) on the focused
+  /// slide. An unknown preset or a guard does nothing.
+  void insertShape(String preset) {
+    if (!canInsertObjects) return;
+    try {
+      _session!.insertShape(preset);
+    } on ArgumentError {
+      // Unknown preset: nothing to insert.
+    }
+  }
+
+  void align(ObjectAlign a) {
+    if (canAlign) _session!.alignSelected(a);
+  }
+
+  void distribute(Axis axis) {
+    if (canDistribute) _session!.distributeSelected(axis);
+  }
+
+  bool _pickingImage = false;
+
+  /// Image…: picks an image file and inserts it on the focused slide.
+  ///
+  /// Editors are flushed first. Cancel does nothing. A file that is not a
+  /// usable image is reported with `alerts.message` and leaves the document
+  /// untouched: the bytes are added as media only once the image checks
+  /// out and the session that asked is still current with a slide focused.
+  /// A second call while one is picking is ignored.
+  Future<void> insertImageFromPicker() async {
+    if (_pickingImage || !canInsertObjects) return;
+    _pickingImage = true;
+    try {
+      editors.flushAll();
+      final PickedImage? picked;
+      try {
+        picked = await services.dialogs.pickImage();
+      } on Object {
+        await services.alerts.message(
+          "Can't insert image",
+          'The file could not be chosen.',
+        );
+        return;
+      }
+      if (picked == null) return;
+      await imageInserter.insertFiles([picked]);
+    } finally {
+      _pickingImage = false;
+    }
+  }
+
+  /// The shared path for inserting image files (picker and drop).
+  late final ImageInserter imageInserter = ImageInserter(
+    session: () => _session,
+    canInsert: () => canInsertObjects,
+    alerts: () => services.alerts,
+  );
+
+  /// Inserts dropped image [files] on the focused slide, the first centred on
+  /// [at] (slide points), as one undo step. Editors are flushed first. Files
+  /// that are not images, or cannot be read, are reported by name; the rest
+  /// still insert. Never throws.
+  Future<void> insertDroppedImages(List<PickedImage> files, Offset at) async {
+    if (!canInsertObjects || files.isEmpty) return;
+    editors.flushAll();
+    await imageInserter.insertFiles(files, at: at, requireImageExtension: true);
+  }
+
   List<String> get _importable => [
     for (final a in services.io.registry.importers) ...a.extensions,
   ];
@@ -489,7 +690,8 @@ final class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _session?.removeListener(notifyListeners);
+    _session?.removeListener(_onSession);
+    _images.clear();
     services.autosaver?.dispose();
     super.dispose();
   }

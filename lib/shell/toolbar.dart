@@ -2,122 +2,84 @@ import 'package:flutter/widgets.dart';
 import 'package:macos_ui/macos_ui.dart';
 
 import '../app/app_state.dart';
-import '../app/icons.dart';
-import '../commands/commands.dart';
+import 'shell_contract.dart';
 
-/// The document toolbar, in Keynote order: View, Zoom, Add Slide, flexible
-/// space, then the Format / Animate / Document toggle. The title is the
-/// document name, with " — Edited" while dirty.
+/// The macOS document toolbar, rendered from the shared [ToolbarEntry] list
+/// built by [buildToolbarEntries]. The title is the document name, with
+/// " — Edited" while dirty.
 class FreenoteToolBar extends ToolBar {
-  FreenoteToolBar({super.key, required AppState app})
-    : super(
-        title: Text(
-          titleFor(app),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        titleWidth: 150,
-        actions: _actions(app, FreenoteCommands(app)),
+  FreenoteToolBar({Key? key, required AppState app})
+    : this.fromEntries(
+        key: key,
+        titleText: documentTitleFor(app),
+        entries: buildToolbarEntries(app),
       );
 
-  static String titleFor(AppState app) {
-    final s = app.session;
-    if (s == null) return 'Freenote';
-    return s.isDirty ? '${s.displayName} — Edited' : s.displayName;
-  }
+  FreenoteToolBar.fromEntries({
+    super.key,
+    required String titleText,
+    required List<ToolbarEntry> entries,
+  }) : super(
+         title: Text(titleText, maxLines: 1, overflow: TextOverflow.ellipsis),
+         titleWidth: 110,
+         actions: [for (final e in entries) _toMacosItem(e)],
+       );
 
-  static List<ToolbarItem> _actions(AppState app, FreenoteCommands cmds) {
-    String percent(double z) => '${(z * 100).round()}%';
-    void setPanels(PanelState p) => app.setPanels(p);
-    void pickMode(InspectorMode m) {
-      final p = app.panels;
-      // Keynote: clicking the active mode hides the inspector.
-      if (p.inspector && p.mode == m) {
-        setPanels(p.copyWith(inspector: false));
-      } else {
-        setPanels(p.copyWith(inspector: true, mode: m));
-      }
-    }
+  static String titleFor(AppState app) => documentTitleFor(app);
 
-    return [
-      ToolBarPullDownButton(
-        label: 'View',
-        icon: FreenoteIcons.view,
-        tooltipMessage: 'View',
-        items: [
-          MacosPulldownMenuItem(
-            label: 'Navigator',
-            title: const Text('Navigator'),
-            onTap: () => setPanels(app.panels.copyWith(navigator: true)),
-          ),
-          MacosPulldownMenuItem(
-            label: 'Slide Only',
-            title: const Text('Slide Only'),
-            onTap: () => setPanels(app.panels.copyWith(navigator: false)),
-          ),
-        ],
+  static ToolbarItem _toMacosItem(ToolbarEntry entry) => switch (entry.kind) {
+    ToolbarKind.button => ToolBarIconButton(
+      label: entry.label,
+      icon: MacosIcon(entry.icon!),
+      showLabel: true,
+      tooltipMessage: entry.tooltip,
+      onPressed: entry.enabled ? entry.onPressed : null,
+    ),
+    ToolbarKind.pulldown => ToolBarPullDownButton(
+      label: entry.label,
+      icon: entry.icon!,
+      tooltipMessage: entry.tooltip,
+      // Null items disable the pull-down.
+      items: entry.enabled
+          ? [
+              for (final item in entry.items)
+                MacosPulldownMenuItem(
+                  label: item.label,
+                  title: item.icon == null
+                      ? Text(item.label)
+                      : Row(
+                          children: [
+                            MacosIcon(item.icon!, size: 14),
+                            const SizedBox(width: 8),
+                            Text(item.label),
+                          ],
+                        ),
+                  onTap: item.onTap,
+                ),
+            ]
+          : null,
+    ),
+    ToolbarKind.spacer => const ToolBarSpacer(spacerUnits: 0.5),
+    ToolbarKind.modeToggle => CustomToolbarItem(
+      inToolbarBuilder: (_) => _ModeToggle(
+        mode: entry.mode!,
+        inspectorShown: entry.inspectorShown,
+        onPick: entry.onPickMode!,
       ),
-      ToolBarPullDownButton(
-        label: 'Zoom',
-        icon: FreenoteIcons.zoom,
-        tooltipMessage: 'Zoom',
-        items: [
-          MacosPulldownMenuItem(
-            label: 'Fit',
-            title: const Text('Fit'),
-            onTap: () => cmds.run(CommandId.zoomToFit),
-          ),
-          for (final z in kZoomLevels)
-            MacosPulldownMenuItem(
-              label: percent(z),
-              title: Text(percent(z)),
-              onTap: () => app.zoom = ZoomPercent(z),
+      inOverflowedBuilder: (_) => ToolbarOverflowMenuItem(
+        label: 'Inspector',
+        subMenuItems: [
+          for (final m in InspectorMode.values)
+            ToolbarOverflowMenuItem(
+              label: inspectorModeLabel(m),
+              isSelected: entry.inspectorShown && entry.mode == m,
+              onPressed: () => entry.onPickMode!(m),
             ),
         ],
       ),
-      ToolBarIconButton(
-        label: 'Add Slide',
-        icon: const MacosIcon(FreenoteIcons.addSlide),
-        showLabel: true,
-        tooltipMessage: 'Add Slide',
-        onPressed: cmds.isEnabled(CommandId.newSlide)
-            ? () => cmds.run(CommandId.newSlide)
-            : null,
-      ),
-      const ToolBarSpacer(spacerUnits: 1),
-      CustomToolbarItem(
-        inToolbarBuilder: (_) => _ModeToggle(
-          mode: app.panels.mode,
-          inspectorShown: app.panels.inspector,
-          onPick: pickMode,
-        ),
-        inOverflowedBuilder: (_) => ToolbarOverflowMenuItem(
-          label: 'Inspector',
-          subMenuItems: [
-            for (final m in InspectorMode.values)
-              ToolbarOverflowMenuItem(
-                label: _modeLabel(m),
-                isSelected: app.panels.inspector && app.panels.mode == m,
-                onPressed: () => pickMode(m),
-              ),
-          ],
-        ),
-      ),
-    ];
-  }
+    ),
+  };
 }
-
-String _modeLabel(InspectorMode m) => switch (m) {
-  InspectorMode.format => 'Format',
-  InspectorMode.animate => 'Animate',
-  InspectorMode.document => 'Document',
-};
-
-IconData _modeIcon(InspectorMode m) => switch (m) {
-  InspectorMode.format => FreenoteIcons.format,
-  InspectorMode.animate => FreenoteIcons.animate,
-  InspectorMode.document => FreenoteIcons.document,
-};
 
 /// macos_ui's segmented control always keeps one tab active and cannot report
 /// a click on the active tab, so this is a small segmented group that can:
@@ -167,8 +129,8 @@ class _ModeToggle extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         MacosTooltip(
-                          message: _modeLabel(m),
-                          child: MacosIcon(_modeIcon(m), size: 15),
+                          message: inspectorModeLabel(m),
+                          child: MacosIcon(inspectorModeIcon(m), size: 15),
                         ),
                       ],
                     ),

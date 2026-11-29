@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import '../fixtures/full_presentation.dart';
 
 void main() {
+  _seedObjectTests();
   test('seed then project is identity', () {
     final full = fullPresentation();
     final editor = DocumentEditor(DocStore(), LamportClock('A'));
@@ -133,7 +134,16 @@ void main() {
       'group-inner',
     ]);
     // Geometry and slide-object unknowns have their own registers.
-    expect(shape.props[Prop.geometryExt], {'flip_horizontal': true});
+    expect(shape.props[Prop.geometryExt], {'skew': 0.25});
+    expect(shape.props[Prop.flip], {'horizontal': true, 'vertical': false});
+    expect(store.node('slide-1-body')!.props.containsKey(Prop.flip), isFalse);
+    expect(store.node('slide-1-image')!.props[Prop.crop], {
+      'left': 0.1,
+      'top': 0.2,
+      'width': 0.5,
+      'height': 0.6,
+    });
+    expect(store.node('slide-1-shape')!.props.containsKey(Prop.crop), isFalse);
     expect(shape.props[Prop.slideObjectExt], {
       'build_in': {'effect': 'fade'},
     });
@@ -416,3 +426,118 @@ Map<String, Object?> textboxJson({Object? fill}) => {
     'fill': ?fill,
   },
 };
+
+void _seedObjectTests() {
+  Presentation deck() => fullPresentation();
+
+  DocumentEditor imported() {
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Import', (tx) => seedPresentation(tx, deck()));
+    return editor;
+  }
+
+  SlideObject textbox(String id) => SlideObject(
+    id: id,
+    object: Textbox(
+      geometry: Geometry(position: (x: 0, y: 0), size: (width: 5, height: 5)),
+      text: Text(const []),
+    ),
+  );
+
+  test('seedObject appends or inserts at index and keeps/renews ids', () {
+    final editor = imported();
+    late ObjectId appended, inserted, kept;
+    editor.transact('Add', (tx) {
+      appended = seedObject(tx, 'slide-2', ListName.contents, textbox('x'));
+      inserted = seedObject(
+        tx,
+        'slide-2',
+        ListName.contents,
+        textbox('y'),
+        index: 0,
+      );
+      kept = seedObject(
+        tx,
+        'slide-2',
+        ListName.contents,
+        textbox('z'),
+        index: 1,
+        freshIds: false,
+      );
+    });
+    expect(appended, isNot('x'));
+    expect(kept, 'z');
+    final ids = editor.store.children('slide-2', ListName.contents);
+    expect(ids.first, inserted);
+    expect(ids[1], 'z');
+    expect(ids.last, appended);
+    expect(ids, hasLength(deck().slides[1].contents.length + 3));
+  });
+
+  test('seedObject renews ids of a nested group and seeds into a group', () {
+    final editor = imported();
+    final group = deck().slides[0].contents.firstWhere(
+      (o) => o.id == 'slide-1-group',
+    );
+    late ObjectId copy;
+    editor.transact(
+      'Dup',
+      (tx) => copy = seedObject(tx, 'slide-3', ListName.contents, group),
+    );
+    final p = projectPresentation(editor.store);
+    final seeded = p.slides[2].contents.single;
+    expect(seeded.id, copy);
+    expect(copy, isNot(group.id));
+    Iterable<String> ids(SlideObject o) sync* {
+      yield o.id;
+      final c = o.object;
+      if (c is Group) {
+        for (final k in c.children) {
+          yield* ids(k);
+        }
+      }
+    }
+
+    final a = ids(group).toList(), b = ids(seeded).toList();
+    expect(b, hasLength(a.length));
+    expect(a.length, greaterThan(3));
+    expect(b.toSet().intersection(a.toSet()), isEmpty);
+    expect(seeded.toJson().toString().contains('group-inner'), isFalse);
+
+    // Into an existing group's children list, at an index.
+    editor.transact(
+      'Into group',
+      (tx) => seedObject(
+        tx,
+        'slide-1-group',
+        ListName.children,
+        textbox('n'),
+        index: 0,
+      ),
+    );
+    final g =
+        projectPresentation(editor.store).slides[0].contents
+                .firstWhere((o) => o.id == 'slide-1-group')
+                .object
+            as Group;
+    expect(g.children.first.id, isNot('n'));
+    expect(g.children, hasLength(3));
+  });
+
+  test('seedObject keeps ids, props and unknown objects exactly', () {
+    final editor = imported();
+    final src = deck().slides[0].contents;
+    final other = DocumentEditor(DocStore(), LamportClock('B'));
+    other.transact(
+      'Empty',
+      (tx) => seedPresentation(tx, Presentation(slides: [Slide(id: 'only')])),
+    );
+    other.transact('Copy', (tx) {
+      for (final o in src) {
+        seedObject(tx, 'only', ListName.contents, o, freshIds: false);
+      }
+    });
+    expect(projectPresentation(other.store).slides.single.contents, src);
+    expect(editor.store, isNotNull);
+  });
+}

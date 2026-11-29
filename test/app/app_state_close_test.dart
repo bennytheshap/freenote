@@ -18,6 +18,7 @@ import 'package:freenote/shell/alerts.dart';
 import 'package:freenote/shell/editor_window.dart';
 import 'package:freenote/shell/start_view.dart';
 import 'package:freenote_core/freenote_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/fakes.dart';
 
@@ -47,7 +48,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('freenote_close');
-    recoveryDir = Directory('${dir.path}/Autosave');
+    recoveryDir = Directory(p.join(dir.path, 'Autosave'));
     dialogs = FakeFileDialogs();
     alerts = RecordingAlerts();
     recovery = RecoveryStore(recoveryDir);
@@ -57,7 +58,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  String at(String name) => '${dir.path}/$name';
+  String at(String name) => p.join(dir.path, name);
 
   AppState makeApp(DocumentSession? s) {
     final io = DocumentIo(
@@ -191,7 +192,7 @@ void main() {
       final app = makeApp(s);
       addSlide(s);
       alerts.keepAnswers.add(KeepChoice.save);
-      dialogs.saveAnswers.add('${dir.path}/missing/dir/x.freenote');
+      dialogs.saveAnswers.add(p.join(dir.path, 'missing', 'dir', 'x.freenote'));
       await app.close();
       expect(app.session, same(s));
       // The unwritable path made the write fail with an alert.
@@ -255,10 +256,10 @@ void main() {
       final app = makeApp(s);
       // Notes typed but not committed: the pane commits them on flush.
       var typed = true;
-      app.notes.pending = () {
+      app.editors.register('test', () {
         if (typed) addSlide(s);
         typed = false;
-      };
+      });
       expect(await app.prepareToQuit(), isTrue);
       expect(slidesIn(at('a.freenote')), 2);
       expect(s.isDirty, isFalse);
@@ -302,14 +303,24 @@ void main() {
 
     test('an unexpected error cancels the quit with an alert and does not '
         'block the next quit', () async {
-      final s = await savedSession('a.freenote');
-      final app = makeApp(s);
-      app.notes.pending = () => throw StateError('boom');
+      final s = DocumentSession.untitled();
+      addSlide(s);
+      // The keep sheet fails once with something unexpected, then deletes.
+      final boom = _BoomOnceAlerts();
+      final app = AppState.forTest(
+        s,
+        services: AppServices(
+          dialogs: dialogs,
+          alerts: boom,
+          recovery: recovery,
+          saveQueue: queue,
+        ),
+      );
+      addTearDown(app.dispose);
       expect(await app.prepareToQuit(), isFalse);
-      expect(alerts.errors, hasLength(1));
-      expect(alerts.errors.single.reason, contains('boom'));
+      expect(boom.errors, hasLength(1));
+      expect(boom.errors.single.reason, contains('boom'));
       expect(app.busy, isFalse);
-      app.notes.pending = null;
       expect(await app.prepareToQuit(), isTrue);
     });
 
@@ -419,10 +430,10 @@ void main() {
       await t.pumpWidget(FreenoteApp(state: app));
       await settle(t);
       var typed = true; // typed notes, uncommitted until flushed
-      app.notes.pending = () {
+      app.editors.register('test', () {
         if (typed) addSlide(s!);
         typed = false;
-      };
+      });
       final response = await t.runAsync(
         () => WidgetsBinding.instance.handleRequestAppExit(),
       );
@@ -462,4 +473,28 @@ final class _GatedAlerts implements AlertPresenter {
   Future<void> fidelity(String fileName, FidelityReport r) async {}
   @override
   Future<KeepChoice> keepNewPresentation() => gate;
+  @override
+  Future<void> message(String title, String detail) async {}
+}
+
+/// Throws from the first keep sheet, answers Delete afterwards, and records
+/// error alerts.
+final class _BoomOnceAlerts implements AlertPresenter {
+  final List<DocumentIoException> errors = [];
+  var _thrown = false;
+  @override
+  Future<void> error(DocumentIoException e) async => errors.add(e);
+  @override
+  Future<void> notFound(String displayName) async {}
+  @override
+  Future<void> fidelity(String fileName, FidelityReport r) async {}
+  @override
+  Future<KeepChoice> keepNewPresentation() async {
+    if (_thrown) return KeepChoice.delete;
+    _thrown = true;
+    throw StateError('boom');
+  }
+
+  @override
+  Future<void> message(String title, String detail) async {}
 }

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 import 'package:freenote_core/freenote_core.dart';
 import 'package:path/path.dart' as p;
@@ -49,7 +51,7 @@ final class DocumentSession extends ChangeNotifier {
     this.sessionId,
     bool startDirty,
   ) : _store = document.store,
-      _media = document.media,
+      _media = Map.of(document.media),
       _extraEntries = document.extraEntries,
       editor = DocumentEditor(document.store, LamportClock(actor)),
       _savedRevision = startDirty ? -1 : 0 {
@@ -89,7 +91,7 @@ final class DocumentSession extends ChangeNotifier {
   int get revision => _revision;
   bool get isDirty => _revision != _savedRevision;
   Selection get selection => _selection;
-  Map<String, Uint8List> get media => _media;
+  Map<String, Uint8List> get media => UnmodifiableMapView(_media);
   Map<String, Uint8List> get extraEntries => _extraEntries;
 
   ObjectId? get focusedSlide => switch (_selection) {
@@ -118,9 +120,31 @@ final class DocumentSession extends ChangeNotifier {
 
   FreenoteDocument toDocument() => FreenoteDocument(
     store: _store,
-    media: _media,
+    media: Map.of(_media),
     extraEntries: _extraEntries,
   );
+
+  /// Stores [bytes] as media and returns its identifier.
+  ///
+  /// Bytes already stored reuse that identifier and change nothing. Otherwise
+  /// [suggestedName] is made a safe, unique identifier. Media is not an op,
+  /// so this bumps [revision] itself to make the document dirty.
+  String addMedia(String suggestedName, Uint8List bytes) {
+    for (final MapEntry(:key, :value) in _media.entries) {
+      if (value.length == bytes.length && listEquals(value, bytes)) return key;
+    }
+    final base = _safeMediaName(suggestedName);
+    final ext = p.extension(base);
+    final stem = base.substring(0, base.length - ext.length);
+    var id = base;
+    for (var n = 2; _media.containsKey(id); n++) {
+      id = '$stem-$n$ext';
+    }
+    _media[id] = Uint8List.fromList(bytes);
+    _revision++;
+    notifyListeners();
+    return id;
+  }
 
   /// Records a save of [revision] to [path]. Edits made since [revision]
   /// leave the document dirty.
@@ -206,8 +230,21 @@ final class DocumentSession extends ChangeNotifier {
                   focus: kept.contains(focus) ? focus : null,
                 );
         }
-      case ObjectSelection(:final slide):
-        if (!live.contains(slide)) next = _fallback(slides);
+      case ObjectSelection(:final slide, :final objects):
+        if (!live.contains(slide)) {
+          next = _fallback(slides);
+        } else {
+          // Drop objects that are gone or no longer on the slide.
+          final kept = {
+            for (final id in objects)
+              if (locateObject(_presentation, id)?.slide?.id == slide) id,
+          };
+          if (kept.length != objects.length) {
+            next = kept.isEmpty
+                ? SlideSelection([slide])
+                : ObjectSelection(slide, kept);
+          }
+        }
     }
     _selection = next;
     _focusIndex = _indexOf(next) ?? _focusIndex;
@@ -218,4 +255,16 @@ final class DocumentSession extends ChangeNotifier {
     final i = _focusIndex.clamp(0, slides.length - 1);
     return SlideSelection([slides[i]]);
   }
+}
+
+final _unsafeNameChars = RegExp(r'[/\\:\u0000-\u001f\u007f]');
+
+/// [name] as a single safe path segment: separators, drive colons and
+/// control characters become `-`, leading dots, trailing dots and
+/// whitespace go, and an empty result is `image`.
+String _safeMediaName(String name) {
+  var s = name.replaceAll(_unsafeNameChars, '-').trim();
+  s = s.replaceFirst(RegExp(r'^\.+'), '');
+  s = s.replaceFirst(RegExp(r'[.\s]+$'), '').trim();
+  return s.isEmpty ? 'image' : s;
 }

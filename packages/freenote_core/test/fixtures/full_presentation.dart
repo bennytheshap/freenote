@@ -38,19 +38,28 @@ Presentation fullPresentation() {
         ],
       ),
       Paragraph(
-        ParagraphProperties(alignment: ParagraphAlignment.left, listLevel: 1),
+        ParagraphProperties(
+          alignment: ParagraphAlignment.left,
+          listLevel: 1,
+          listStyle: ListStyle.bullet,
+        ),
         [TextRun('bullet', CharacterProperties(italic: true))],
         unknown: const {'spacing_after': 6},
       ),
       Paragraph(
-        ParagraphProperties(alignment: ParagraphAlignment.right, listLevel: 2),
+        ParagraphProperties(
+          alignment: ParagraphAlignment.right,
+          listLevel: 2,
+          listStyle: ListStyle.number,
+        ),
         [TextRun('right', CharacterProperties(fontSize: 12.5))],
       ),
       Paragraph(
         ParagraphProperties(
           alignment: ParagraphAlignment.justified,
           listLevel: 0,
-          unknown: const {'line_spacing': 1.2},
+          lineSpacing: 1.5,
+          unknown: const {'hyphenation': 'auto'},
         ),
         [
           TextRun(
@@ -182,6 +191,7 @@ Presentation fullPresentation() {
             geometry: geo(100, 300),
             text: richText,
             stroke: Stroke.empty(),
+            autoGrow: false,
           ),
         ),
         SlideObject(
@@ -194,7 +204,8 @@ Presentation fullPresentation() {
               position: (x: 400, y: 400),
               size: (width: 200, height: 100),
               rotation: -30,
-              unknown: const {'flip_horizontal': true},
+              flipHorizontal: true,
+              unknown: const {'skew': 0.25},
             ),
             opacity: 0.5,
             locked: true,
@@ -217,6 +228,7 @@ Presentation fullPresentation() {
             stroke: dotStroke,
             shadow: Shadow.none(),
             description: 'A red square',
+            crop: const CropRect(left: 0.1, top: 0.2, width: 0.5, height: 0.6),
           ),
         ),
         SlideObject(

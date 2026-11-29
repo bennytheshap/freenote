@@ -2,9 +2,12 @@ import 'dart:ui' show AppExitType;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:freenote_core/freenote_core.dart' as core;
 
 import '../app/app_state.dart';
+import '../canvas/text_edit/rich_buffer.dart';
 import '../document/document_session.dart';
+import '../document/object_commands.dart';
 import '../document/selection.dart';
 import '../document/slide_commands.dart';
 
@@ -36,6 +39,19 @@ enum CommandId {
   minimize,
   about,
   quit,
+  insertText,
+  insertImage,
+  group,
+  ungroup,
+  lock,
+  unlock,
+  bringToFront,
+  bringForward,
+  sendBackward,
+  sendToBack,
+  bold,
+  italic,
+  underline,
 }
 
 /// The single table behind menus, shortcuts and toolbar buttons: what each
@@ -61,7 +77,7 @@ final class FreenoteCommands {
       CommandId.save ||
       CommandId.duplicate ||
       CommandId.saveAs => idle && s != null,
-      CommandId.cut ||
+      CommandId.cut => s != null && !_canvasOverSlides && !_editorBlurred,
       CommandId.copy ||
       CommandId.paste ||
       CommandId.selectAll ||
@@ -74,11 +90,34 @@ final class FreenoteCommands {
       CommandId.zoomToFit => s != null,
       CommandId.undo => s?.undo.canUndo ?? false,
       CommandId.redo => s?.undo.canRedo ?? false,
-      CommandId.delete => s?.canDeleteSlides ?? false,
-      CommandId.duplicateSlide => s?.canDuplicateSlides ?? false,
+      CommandId.delete =>
+        s != null &&
+            !_canvasOverSlides &&
+            !_editorBlurred &&
+            (s.selection is ObjectSelection
+                ? s.hasObjectSelection
+                : s.canDeleteSlides),
+      CommandId.duplicateSlide =>
+        s != null &&
+            (s.selection is ObjectSelection
+                ? !_typing && s.hasObjectSelection
+                : s.canDuplicateSlides),
       CommandId.skipSlide => s != null && s.selection is SlideSelection,
       CommandId.zoomIn => s != null && _zoomStep(up: true) != null,
       CommandId.zoomOut => s != null && _zoomStep(up: false) != null,
+      CommandId.insertText || CommandId.insertImage => app.canInsertObjects,
+      // Object commands stand down while the user types (a canvas text
+      // editor or any other text field has focus).
+      CommandId.group => !_typing && (s?.canGroup ?? false),
+      CommandId.ungroup => !_typing && (s?.canUngroup ?? false),
+      CommandId.lock ||
+      CommandId.unlock => !_typing && (s?.hasObjectSelection ?? false),
+      CommandId.bringToFront ||
+      CommandId.bringForward ||
+      CommandId.sendBackward ||
+      CommandId.sendToBack => !_typing && (s?.canReorder ?? false),
+      CommandId.bold || CommandId.italic || CommandId.underline =>
+        s != null && (app.textEdit != null || s.hasObjectSelection),
     };
   }
 
@@ -99,40 +138,76 @@ final class FreenoteCommands {
       case CommandId.saveAs:
         app.saveAs();
       case CommandId.undo:
-        // Commit text typed in the notes pane first, so it is the step
-        // undone (as one edit) rather than the change before it.
-        app.notes.flush();
+        // Commit text held by editors (notes, canvas text) first, so it
+        // is the step undone (as one edit) rather than the change before it.
+        app.editors.flushAll();
         s!.undoLast();
       case CommandId.redo:
-        app.notes.flush();
+        app.editors.flushAll();
         s!.redoLast();
+      // Edit commands go to a focused text field first, then to objects
+      // (an object selection, or the canvas holding focus), then slides.
       case CommandId.cut:
-        _toFocus(CopySelectionTextIntent.cut(SelectionChangedCause.keyboard));
+        const intent = CopySelectionTextIntent.cut(
+          SelectionChangedCause.keyboard,
+        );
+        if (_editingText) {
+          _toFocus(intent);
+        } else if (s!.selection is ObjectSelection) {
+          app.clipboard.cut(s);
+        } else {
+          _toFocus(intent);
+        }
       case CommandId.copy:
-        _toFocus(CopySelectionTextIntent.copy);
+        const intent = CopySelectionTextIntent.copy;
+        if (_editingText) {
+          _toFocus(intent);
+        } else if (s!.selection is ObjectSelection) {
+          app.clipboard.copy(s);
+        } else {
+          _toFocus(intent);
+        }
       case CommandId.paste:
-        _toFocus(const PasteTextIntent(SelectionChangedCause.keyboard));
+        // Like Keynote, objects paste onto the current slide even when
+        // slides (not objects) are selected.
+        const intent = PasteTextIntent(SelectionChangedCause.keyboard);
+        if (_editingText) {
+          _toFocus(intent);
+        } else if (app.clipboard.hasContent && s!.focusedSlide != null) {
+          app.clipboard.paste(s);
+        } else {
+          _toFocus(intent);
+        }
       case CommandId.selectAll:
-        if (!_toFocus(
-          const SelectAllTextIntent(SelectionChangedCause.keyboard),
-        )) {
-          final all = [for (final sl in s!.presentation.slides) sl.id];
+        const intent = SelectAllTextIntent(SelectionChangedCause.keyboard);
+        if (_editingText) {
+          _toFocus(intent);
+        } else if (s!.selection is ObjectSelection || app.canvasFocused) {
+          _selectAllObjects(s);
+        } else if (!_toFocus(intent)) {
+          final all = [for (final sl in s.presentation.slides) sl.id];
           if (all.isNotEmpty) {
             s.select(SlideSelection(all, focus: s.focusedSlide));
           }
         }
       case CommandId.delete:
-        // Backspace is also the delete-slide shortcut; in a text field it
-        // must edit the text instead.
+        // Backspace is also the delete shortcut; in a text field it must
+        // edit the text instead.
         if (_editingText) {
           _toFocus(const DeleteCharacterIntent(forward: false));
+        } else if (s!.selection is ObjectSelection) {
+          s.deleteObjects();
         } else {
-          s!.deleteSlides();
+          s.deleteSlides();
         }
       case CommandId.newSlide:
         s!.newSlide();
       case CommandId.duplicateSlide:
-        s!.duplicateSlides();
+        if (s!.selection is ObjectSelection) {
+          s.duplicateObjects();
+        } else {
+          s.duplicateSlides();
+        }
       case CommandId.skipSlide:
         s!.toggleSkip();
       case CommandId.toggleNavigator:
@@ -156,7 +231,120 @@ final class FreenoteCommands {
         break; // Never enabled: the native menu provides both on macOS.
       case CommandId.quit:
         ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+      case CommandId.insertText:
+        // Straight into editing, the placeholder selected.
+        app.requestTextEdit(s!.insertTextbox(), selectAll: true);
+      case CommandId.insertImage:
+        app.insertImageFromPicker();
+      case CommandId.group:
+        s!.groupSelected();
+      case CommandId.ungroup:
+        s!.ungroupSelected();
+      case CommandId.lock:
+        s!.setLocked(true);
+      case CommandId.unlock:
+        s!.setLocked(false);
+      case CommandId.bringToFront:
+        s!.bringToFront();
+      case CommandId.bringForward:
+        s!.bringForward();
+      case CommandId.sendBackward:
+        s!.sendBackward();
+      case CommandId.sendToBack:
+        s!.sendToBack();
+      case CommandId.bold:
+        _toggleStyle(
+          s!,
+          'Bold',
+          (p) => p.bold,
+          (v) => core.CharacterProperties(bold: v),
+        );
+      case CommandId.italic:
+        _toggleStyle(
+          s!,
+          'Italic',
+          (p) => p.italic,
+          (v) => core.CharacterProperties(italic: v),
+        );
+      case CommandId.underline:
+        _toggleStyle(
+          s!,
+          'Underline',
+          (p) => p.underline,
+          (v) => core.CharacterProperties(underline: v),
+        );
     }
+  }
+
+  /// Selects every visible, known top-level object of the focused slide;
+  /// does nothing when there is none.
+  void _selectAllObjects(DocumentSession s) {
+    final slideId = s.focusedSlide;
+    final slide = s.presentation.slides
+        .where((sl) => sl.id == slideId)
+        .firstOrNull;
+    if (slide == null) return;
+    final ids = {
+      for (final o in slide.contents)
+        if (o.isVisible && o.object is! core.UnknownObject) o.id,
+    };
+    if (ids.isNotEmpty) s.select(ObjectSelection(slide.id, ids));
+  }
+
+  /// Bold, Italic, Underline: turns the property off when it is already on
+  /// everywhere it applies, else on. An active text editor
+  /// ([AppState.textEdit]) takes it for its selection; otherwise it applies
+  /// to every run of the selected text boxes and shapes with text (inside
+  /// selected groups too) as one edit labelled [label]. With focus in some
+  /// other text field (the notes) it does nothing.
+  void _toggleStyle(
+    DocumentSession s,
+    String label,
+    bool? Function(core.CharacterProperties) get,
+    core.CharacterProperties Function(bool) patch,
+  ) {
+    final editor = app.textEdit;
+    if (editor != null) {
+      editor.applyCharacter(patch(get(editor.selectionStyle) != true));
+      return;
+    }
+    if (_editingText) return;
+    final sel = s.selection;
+    if (sel is! ObjectSelection) return;
+    final texts = <core.ObjectId, core.Text>{};
+    void collect(core.SlideObject o) {
+      if (o.object.locked) return;
+      switch (o.object) {
+        case core.Textbox(:final text):
+          texts[o.id] = text;
+        case core.ShapeObject(:final text?):
+          texts[o.id] = text;
+        case core.Group(:final children):
+          children.forEach(collect);
+        default:
+      }
+    }
+
+    for (final id in sel.objects) {
+      final l = core.locateObject(s.presentation, id);
+      if (l == null || l.ancestors.any((a) => a.object.locked)) continue;
+      collect(l.object);
+    }
+    final runs = [
+      for (final t in texts.values)
+        for (final p in t.paragraphs)
+          for (final r in p.runs)
+            if (r.text.isNotEmpty) r,
+    ];
+    if (runs.isEmpty) return;
+    final on = !runs.every((r) => get(r.properties) == true);
+    final value = patch(on);
+    s.setTextProps(label, texts.keys.toSet(), (o) {
+      final t = texts[o.id];
+      if (t == null) return const {};
+      final b = RichBuffer.fromText(t)..applyCharacter(0, 1 << 30, value);
+      return {core.Prop.text: b.toText().toJson()};
+    });
   }
 
   String label(CommandId id) {
@@ -178,7 +366,8 @@ final class FreenoteCommands {
       CommandId.delete => 'Delete',
       CommandId.selectAll => 'Select All',
       CommandId.newSlide => 'New Slide',
-      CommandId.duplicateSlide => 'Duplicate Slide',
+      CommandId.duplicateSlide =>
+        s?.selection is ObjectSelection ? 'Duplicate' : 'Duplicate Slide',
       CommandId.skipSlide => _allSkipped(s) ? "Don't Skip Slide" : 'Skip Slide',
       CommandId.toggleNavigator => showHide(p.navigator, 'Navigator'),
       CommandId.toggleInspector => showHide(p.inspector, 'Inspector'),
@@ -191,6 +380,19 @@ final class FreenoteCommands {
       CommandId.minimize => 'Minimize',
       CommandId.about => 'About Freenote',
       CommandId.quit => 'Quit Freenote',
+      CommandId.insertText => 'Text Box',
+      CommandId.insertImage => 'Image…',
+      CommandId.group => 'Group',
+      CommandId.ungroup => 'Ungroup',
+      CommandId.lock => 'Lock',
+      CommandId.unlock => 'Unlock',
+      CommandId.bringToFront => 'Bring to Front',
+      CommandId.bringForward => 'Bring Forward',
+      CommandId.sendBackward => 'Send Backward',
+      CommandId.sendToBack => 'Send to Back',
+      CommandId.bold => 'Bold',
+      CommandId.italic => 'Italic',
+      CommandId.underline => 'Underline',
     };
   }
 
@@ -235,10 +437,23 @@ final class FreenoteCommands {
       CommandId.zoomToFit => cmd(LogicalKeyboardKey.digit0, shift: true),
       CommandId.minimize => cmd(LogicalKeyboardKey.keyM),
       CommandId.quit => cmd(LogicalKeyboardKey.keyQ),
+      CommandId.group => cmd(LogicalKeyboardKey.keyG, alt: true),
+      CommandId.ungroup => cmd(LogicalKeyboardKey.keyG, alt: true, shift: true),
+      CommandId.lock => cmd(LogicalKeyboardKey.keyL),
+      CommandId.unlock => cmd(LogicalKeyboardKey.keyL, alt: true),
+      CommandId.bringToFront => cmd(LogicalKeyboardKey.keyF, shift: true),
+      CommandId.sendToBack => cmd(LogicalKeyboardKey.keyB, shift: true),
+      CommandId.bringForward => cmd(LogicalKeyboardKey.keyF, alt: true),
+      CommandId.sendBackward => cmd(LogicalKeyboardKey.keyB, alt: true),
+      CommandId.bold => cmd(LogicalKeyboardKey.keyB),
+      CommandId.italic => cmd(LogicalKeyboardKey.keyI),
+      CommandId.underline => cmd(LogicalKeyboardKey.keyU),
       CommandId.skipSlide ||
       CommandId.toggleNavigator ||
       CommandId.toggleNotes ||
-      CommandId.about => null,
+      CommandId.about ||
+      CommandId.insertText ||
+      CommandId.insertImage => null,
     };
   }
 
@@ -269,10 +484,31 @@ final class FreenoteCommands {
   }
 
   /// Whether keyboard focus is in an editable text field.
+  /// The canvas holds focus (no text field inside it) while slides, not
+  /// objects, are selected: Delete and Cut then do nothing, as in Keynote,
+  /// rather than act on slides the user is not looking at.
+  bool get _canvasOverSlides =>
+      app.canvasFocused &&
+      app.session?.selection is SlideSelection &&
+      !_editingText;
+
+  /// A canvas text editor is open while focus is on some other control
+  /// (not a text field): Delete and Cut must not act on the edited object.
+  bool get _editorBlurred => app.textEdit != null && !_editingText;
+
+  /// A canvas text editor is open or a text field has focus.
+  bool get _typing => app.textEdit != null || _editingText;
+
   bool get _editingText {
     final context = primaryFocus?.context;
-    return context != null &&
-        context.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (context == null) return false;
+    try {
+      return context.findAncestorWidgetOfExactType<EditableText>() != null;
+    } on FlutterError {
+      // The focused element is being deactivated (menus asking isEnabled
+      // mid-rebuild): it is no text field anyone is typing in.
+      return false;
+    }
   }
 
   /// Sends [intent] to the focused widget; false if nothing there handles it.

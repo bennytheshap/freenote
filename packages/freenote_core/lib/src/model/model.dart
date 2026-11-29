@@ -456,6 +456,7 @@ sealed class CanvasObject {
         final text = r.read('text', Text.fromJson) ?? Text(const []);
         final fill = r.read('fill', Fill.fromJson);
         final stroke = r.read('stroke', Stroke.fromJson);
+        final autoGrow = r.read('auto_grow', parseBool) ?? true;
         return Textbox(
           geometry: geometry,
           opacity: opacity,
@@ -463,6 +464,7 @@ sealed class CanvasObject {
           text: text,
           fill: fill,
           stroke: stroke,
+          autoGrow: autoGrow,
           unknown: r.unknown,
         );
       case 'shape':
@@ -495,6 +497,7 @@ sealed class CanvasObject {
         final stroke = r.read('stroke', Stroke.fromJson);
         final shadow = r.read('shadow', Shadow.fromJson);
         final description = r.read('description', parseString);
+        final crop = r.read('crop', CropRect.fromJson) ?? CropRect.full;
         return ImageObject(
           geometry: geometry,
           opacity: opacity,
@@ -504,6 +507,7 @@ sealed class CanvasObject {
           stroke: stroke,
           shadow: shadow,
           description: description,
+          crop: crop,
           unknown: r.unknown,
         );
       case 'group':
@@ -564,12 +568,17 @@ final class Textbox extends CanvasObject {
     required this.text,
     this.fill,
     this.stroke,
+    this.autoGrow = true,
     super.unknown,
   });
 
   final Text text;
   final Fill? fill;
   final Stroke? stroke;
+
+  /// Whether the box grows in height to fit its text. JSON `auto_grow` is
+  /// written only when false.
+  final bool autoGrow;
 
   @override
   String get variant => 'textbox';
@@ -579,6 +588,7 @@ final class Textbox extends CanvasObject {
     'text': text.toJson(),
     'fill': ?fill?.toJson(),
     'stroke': ?stroke?.toJson(),
+    if (!autoGrow) 'auto_grow': false,
   };
 
   @override
@@ -587,10 +597,11 @@ final class Textbox extends CanvasObject {
       _sameCommon(other) &&
       other.text == text &&
       other.fill == fill &&
-      other.stroke == stroke;
+      other.stroke == stroke &&
+      other.autoGrow == autoGrow;
 
   @override
-  int get hashCode => Object.hash(_commonHash, text, fill, stroke);
+  int get hashCode => Object.hash(_commonHash, text, fill, stroke, autoGrow);
 }
 
 final class ShapeObject extends CanvasObject {
@@ -662,6 +673,7 @@ final class ImageObject extends CanvasObject {
     this.stroke,
     this.shadow,
     this.description,
+    this.crop = CropRect.full,
     super.unknown,
   });
 
@@ -673,6 +685,9 @@ final class ImageObject extends CanvasObject {
   /// Accessibility description.
   final String? description;
 
+  /// The visible part of the source image; JSON `crop`, omitted when full.
+  final CropRect crop;
+
   @override
   String get variant => 'image';
 
@@ -683,6 +698,7 @@ final class ImageObject extends CanvasObject {
     'stroke': ?stroke?.toJson(),
     'shadow': ?shadow?.toJson(),
     'description': ?description,
+    if (crop != CropRect.full) 'crop': crop.toJson(),
   };
 
   @override
@@ -693,11 +709,19 @@ final class ImageObject extends CanvasObject {
       other.mask == mask &&
       other.stroke == stroke &&
       other.shadow == shadow &&
-      other.description == description;
+      other.description == description &&
+      other.crop == crop;
 
   @override
-  int get hashCode =>
-      Object.hash(_commonHash, resource, mask, stroke, shadow, description);
+  int get hashCode => Object.hash(
+    _commonHash,
+    resource,
+    mask,
+    stroke,
+    shadow,
+    description,
+    crop,
+  );
 }
 
 final class Group extends CanvasObject {

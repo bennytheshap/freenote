@@ -262,6 +262,8 @@ class _NavigatorState extends State<_Navigator> {
                         width: width,
                         selected: chosen.contains(s.id),
                         focused: s.id == focusId,
+                        media: (id) => session.media[id],
+                        images: FreenoteScope.of(context).images,
                       ),
                     ),
                   );
