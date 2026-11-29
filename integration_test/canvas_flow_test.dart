@@ -3,75 +3,25 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:freenote/app/app.dart';
-import 'package:freenote/app/app_state.dart';
 import 'package:freenote/app/icons.dart';
 import 'package:freenote/canvas/geometry_math.dart';
 import 'package:freenote/canvas/interaction/canvas_interaction.dart';
-import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/file_dialogs.dart';
 import 'package:freenote/document/object_commands.dart';
-import 'package:freenote/document/recent_files.dart';
 import 'package:freenote/document/selection.dart';
-import 'package:freenote/main.dart' as app_main;
 import 'package:freenote/shell/toolbar.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../test/support/fakes.dart';
 import '../test/support/images.dart';
+import 'support/harness.dart';
 
-Future<AppState> _launch(
-  WidgetTester t, {
-  required Directory support,
-  required FakeFileDialogs dialogs,
-}) async {
-  final key = GlobalKey<NavigatorState>();
-  final services = await app_main.createServices(
-    dialogs: dialogs,
-    supportDirectory: support,
-    prefs: SharedPreferencesAsync(),
-    bookmarks: const PlainPathBookmarkStore(),
-    navigatorKey: key,
-  );
-  final state = await app_main.createAppState(services);
-  await t.binding.setSurfaceSize(const Size(1280, 800));
-  addTearDown(() => t.binding.setSurfaceSize(null));
-  await t.pumpWidget(FreenoteApp(navigatorKey: key, state: state));
-  await t.pump(const Duration(milliseconds: 150));
-  return state;
-}
-
-Future<void> _chord(
-  WidgetTester t,
-  LogicalKeyboardKey key, {
-  bool shift = false,
-  bool alt = false,
-}) async {
-  final primary = Platform.isMacOS
-      ? LogicalKeyboardKey.meta
-      : LogicalKeyboardKey.control;
-  await t.sendKeyDownEvent(primary);
-  if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
-  if (alt) await t.sendKeyDownEvent(LogicalKeyboardKey.alt);
-  await t.sendKeyEvent(key);
-  if (alt) await t.sendKeyUpEvent(LogicalKeyboardKey.alt);
-  if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
-  await t.sendKeyUpEvent(primary);
-  await t.pump(const Duration(milliseconds: 200));
-}
-
-Future<void> _waitFor(WidgetTester t, bool Function() done) async {
-  for (var i = 0; i < 100 && !done(); i++) {
-    await t.pump(const Duration(milliseconds: 100));
-  }
-  expect(done(), isTrue, reason: 'condition not reached in time');
-}
+const _surface = Size(1280, 800);
 
 Offset _globalPointForSlide(WidgetTester t, Offset slidePoint) {
   final canvasFinder = find.byType(CanvasInteraction);
@@ -99,7 +49,12 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   testWidgets('insert text, type, move, group, undo and redo', (t) async {
-    final state = await _launch(t, support: support, dialogs: dialogs);
+    final state = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     await t.tap(find.text('New'));
     await t.pump(const Duration(milliseconds: 300));
     final s = state.session!;
@@ -149,19 +104,34 @@ void main() {
         .position;
     expect(afterPos.x, greaterThan(beforePos.x + 10));
 
-    // Insert a shape, select all on canvas (Cmd+A), group (Alt+Cmd+G).
-    state.insertShape('rectangle');
-    await t.pump(const Duration(milliseconds: 150));
+    // Insert a shape from the toolbar's Shape pull-down, select all on the
+    // canvas (Cmd+A), group (Alt+Cmd+G).
+    await t.tap(
+      find
+          .byWidgetPredicate(
+            (w) => w is MacosIcon && w.icon == FreenoteIcons.shape,
+          )
+          .first,
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('Rectangle'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(
+      (s.presentation.slides.single.contents.last.object as core.ShapeObject)
+          .path
+          .preset,
+      'rectangle',
+    );
     expect(s.presentation.slides.single.contents, hasLength(2));
 
     // Ensure canvas has focus for Cmd+A to select objects.
     await t.tapAt(_globalPointForSlide(t, const Offset(10, 10)));
     await t.pump(const Duration(milliseconds: 100));
-    await _chord(t, LogicalKeyboardKey.keyA);
+    await chord(t, LogicalKeyboardKey.keyA);
     expect(s.selection, isA<ObjectSelection>());
     expect((s.selection as ObjectSelection).objects, hasLength(2));
 
-    await _chord(t, LogicalKeyboardKey.keyG, alt: true);
+    await chord(t, LogicalKeyboardKey.keyG, alt: true);
     expect(s.presentation.slides.single.contents, hasLength(1));
     expect(
       s.presentation.slides.single.contents.single.object,
@@ -170,9 +140,9 @@ void main() {
     expect(FreenoteToolBar.titleFor(state), 'Untitled — Edited');
 
     // Cmd+Z removes the group; Cmd+Shift+Z restores it.
-    await _chord(t, LogicalKeyboardKey.keyZ);
+    await chord(t, LogicalKeyboardKey.keyZ);
     expect(s.presentation.slides.single.contents, hasLength(2));
-    await _chord(t, LogicalKeyboardKey.keyZ, shift: true);
+    await chord(t, LogicalKeyboardKey.keyZ, shift: true);
     expect(s.presentation.slides.single.contents, hasLength(1));
     expect(
       s.presentation.slides.single.contents.single.object,
@@ -189,7 +159,12 @@ void main() {
     dialogs.saveAnswers.add(file);
     dialogs.imageAnswers.add(PickedImage('tiny.png', kTinyPng));
 
-    final state = await _launch(t, support: support, dialogs: dialogs);
+    final state = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     await t.tap(find.text('New'));
     await t.pump(const Duration(milliseconds: 300));
 
@@ -198,7 +173,7 @@ void main() {
         (w) => w is MacosIcon && w.icon == FreenoteIcons.image,
       ),
     );
-    await _waitFor(
+    await waitFor(
       t,
       () => state.session!.presentation.slides.single.contents.isNotEmpty,
     );
@@ -210,21 +185,22 @@ void main() {
     expect(state.session!.media[mediaId], isNotNull);
 
     // Save (Cmd+S), close (Cmd+W), reopen from Recents.
-    await _chord(t, LogicalKeyboardKey.keyS);
-    await _waitFor(
+    expect(state.services.recents, isNotNull);
+    await chord(t, LogicalKeyboardKey.keyS);
+    await waitFor(
       t,
       () =>
           File(file).existsSync() &&
           !state.session!.isDirty &&
           !state.busy &&
-          (state.services.recents?.items.any((r) => r.path == file) ?? true),
+          state.services.recents!.items.any((r) => r.path == file),
     );
-    await _chord(t, LogicalKeyboardKey.keyW);
-    await _waitFor(t, () => state.session == null);
+    await chord(t, LogicalKeyboardKey.keyW);
+    await waitFor(t, () => state.session == null);
 
     expect(find.text('DeckWithImage'), findsOneWidget);
     await t.tap(find.text('DeckWithImage'));
-    await _waitFor(t, () => state.session != null);
+    await waitFor(t, () => state.session != null);
 
     final reopenedContents = state.session!.presentation.slides.single.contents;
     expect(reopenedContents, hasLength(1));
@@ -239,7 +215,12 @@ void main() {
   });
 
   testWidgets('interrupted gesture leaves the document untouched', (t) async {
-    final state = await _launch(t, support: support, dialogs: dialogs);
+    final state = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     await t.tap(find.text('New'));
     await t.pump(const Duration(milliseconds: 300));
     final s = state.session!;
@@ -252,7 +233,10 @@ void main() {
         .object
         .geometry;
     final beforeRev = s.revision;
+    final beforeDirty = s.isDirty;
     final beforeUndo = s.undo.undoLabel;
+    // The insert is the only undo step: a new deck starts with none.
+    expect(beforeUndo, 'Insert Shape');
 
     final start = _globalPointForSlide(t, objectCenter(beforeGeo));
     final g = await t.startGesture(start);
@@ -273,13 +257,26 @@ void main() {
         .geometry;
     expect(afterGeo, beforeGeo);
     expect(s.revision, beforeRev);
+    expect(s.isDirty, beforeDirty);
     expect(s.undo.undoLabel, beforeUndo);
+    expect(s.undo.canRedo, isFalse);
+    // Undo depth is still one: a single undo removes the shape and empties
+    // the stack (an extra entry from the drag would leave it undoable).
+    s.undoLast();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(core.locateObject(s.presentation, shapeId), isNull);
+    expect(s.undo.canUndo, isFalse);
 
     state.dispose();
   });
 
   testWidgets('copy and paste between slides and between decks', (t) async {
-    final state = await _launch(t, support: support, dialogs: dialogs);
+    final state = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     await t.tap(find.text('New'));
     await t.pump(const Duration(milliseconds: 300));
     final s1 = state.session!;
@@ -288,16 +285,12 @@ void main() {
     await t.pump(const Duration(milliseconds: 150));
     expect(s1.selection, ObjectSelection(s1.focusedSlide!, {shapeId}));
 
-    final cmds = FreenoteCommands(state);
-    cmds.run(CommandId.copy);
-    await t.pump(const Duration(milliseconds: 100));
+    await chord(t, LogicalKeyboardKey.keyC);
 
     // Add slide 2 and paste onto it.
-    cmds.run(CommandId.newSlide);
-    await t.pump(const Duration(milliseconds: 150));
+    await chord(t, LogicalKeyboardKey.keyN, shift: true);
     expect(s1.presentation.slides, hasLength(2));
-    cmds.run(CommandId.paste);
-    await t.pump(const Duration(milliseconds: 150));
+    await chord(t, LogicalKeyboardKey.keyV);
     expect(s1.presentation.slides[1].contents, hasLength(1));
     expect(
       (s1.presentation.slides[1].contents.single.object as core.ShapeObject)
@@ -315,8 +308,7 @@ void main() {
 
     final s2 = state.session!;
     expect(s2.presentation.slides.single.contents, isEmpty);
-    FreenoteCommands(state).run(CommandId.paste);
-    await t.pump(const Duration(milliseconds: 150));
+    await chord(t, LogicalKeyboardKey.keyV);
     expect(s2.presentation.slides.single.contents, hasLength(1));
     expect(
       (s2.presentation.slides.single.contents.single.object as core.ShapeObject)
@@ -329,7 +321,12 @@ void main() {
   });
 
   testWidgets('crash recovery keeps objects', (t) async {
-    final first = await _launch(t, support: support, dialogs: dialogs);
+    final first = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     await t.tap(find.text('New'));
     await t.pump(const Duration(milliseconds: 300));
     final s = first.session!;
@@ -339,7 +336,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
 
     final recovery = Directory(p.join(support.path, 'Autosave'));
-    await _waitFor(
+    await waitFor(
       t,
       () =>
           recovery.existsSync() &&
@@ -348,7 +345,14 @@ void main() {
 
     // Tear down without quit flow ("crash") and relaunch.
     await t.pumpWidget(const SizedBox.shrink());
-    final second = await _launch(t, support: support, dialogs: dialogs);
+    // Its timers (autosave) must not outlive it into the relaunch.
+    first.dispose();
+    final second = await launch(
+      t,
+      support: support,
+      dialogs: dialogs,
+      surfaceSize: _surface,
+    );
     expect(second.session, isNotNull);
     final contents = second.session!.presentation.slides.single.contents;
     expect(contents, hasLength(2));

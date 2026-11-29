@@ -3,72 +3,18 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:freenote/app/app.dart';
-import 'package:freenote/app/app_state.dart';
 import 'package:freenote/commands/commands.dart';
 import 'package:freenote/document/mac_atomic_writer.dart';
-import 'package:freenote/document/recent_files.dart';
-import 'package:freenote/main.dart' as app_main;
 import 'package:freenote/shell/plain_shell.dart';
 import 'package:freenote/shell/toolbar.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../test/support/fakes.dart';
-
-/// Starts the app the way `main` does, against a throwaway support directory,
-/// in-memory preferences and plain-path bookmarks (a temp path needs no
-/// user-granted access, so the real security-scoped store is not involved).
-Future<AppState> launch(
-  WidgetTester t, {
-  required Directory support,
-  required FakeFileDialogs dialogs,
-}) async {
-  final key = GlobalKey<NavigatorState>();
-  final services = await app_main.createServices(
-    dialogs: dialogs,
-    supportDirectory: support,
-    prefs: SharedPreferencesAsync(),
-    bookmarks: const PlainPathBookmarkStore(),
-    navigatorKey: key,
-  );
-  final state = await app_main.createAppState(services);
-  await t.pumpWidget(FreenoteApp(navigatorKey: key, state: state));
-  await t.pump(const Duration(milliseconds: 100));
-  return state;
-}
-
-/// Presses [key] with Cmd on macOS or Ctrl elsewhere (and optionally Shift),
-/// through the real key event path, so the app's Shortcuts map dispatches it.
-Future<void> chord(
-  WidgetTester t,
-  LogicalKeyboardKey key, {
-  bool shift = false,
-  bool alt = false,
-}) async {
-  final primary = Platform.isMacOS
-      ? LogicalKeyboardKey.meta
-      : LogicalKeyboardKey.control;
-  await t.sendKeyDownEvent(primary);
-  if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shift);
-  if (alt) await t.sendKeyDownEvent(LogicalKeyboardKey.alt);
-  await t.sendKeyEvent(key);
-  if (alt) await t.sendKeyUpEvent(LogicalKeyboardKey.alt);
-  if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shift);
-  await t.sendKeyUpEvent(primary);
-  await t.pump(const Duration(milliseconds: 200));
-}
-
-Future<void> waitFor(WidgetTester t, bool Function() done) async {
-  for (var i = 0; i < 100 && !done(); i++) {
-    await t.pump(const Duration(milliseconds: 100));
-  }
-  expect(done(), isTrue, reason: 'condition not reached in time');
-}
+import 'support/harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -161,6 +107,8 @@ void main() {
     // "Crash": throw the running app away without any quit flow, and start
     // again from scratch with the same support directory.
     await t.pumpWidget(const SizedBox.shrink());
+    // Its timers (autosave) must not outlive it into the relaunch.
+    first.dispose();
     final second = await launch(t, support: support, dialogs: dialogs);
     expect(second.session, isNotNull);
     expect(second.session!.presentation.slides, hasLength(2));
