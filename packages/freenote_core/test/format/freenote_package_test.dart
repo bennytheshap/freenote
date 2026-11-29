@@ -69,6 +69,18 @@ Uint8List _zipWithName(Map<String, Uint8List> entries, String name) {
   return bytes;
 }
 
+/// The first index of [needle] in [haystack], or -1.
+int _indexOf(List<int> haystack, List<int> needle) {
+  outer:
+  for (var i = 0; i + needle.length <= haystack.length; i++) {
+    for (var j = 0; j < needle.length; j++) {
+      if (haystack[i + j] != needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
 String _manifest(String version) => jsonEncode({
   'format': 'freenote',
   'format_version': version,
@@ -130,6 +142,33 @@ void main() {
         reason: f.name,
       );
     }
+  });
+
+  test('symlink entries are size-checked before anything is inflated', () {
+    // package:archive reads a symlink entry's data while decoding the
+    // directory, so its declared size must be checked before that.
+    final archive = ZipDecoder().decodeBytes(
+      encodeFreenote(FreenoteDocument(store: _storeOf(fullPresentation()))),
+    );
+    final target = 'x' * 100000;
+    archive.add(ArchiveFile.symlink('link', target));
+    final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+    // Corrupt the link data: inflating it first would fail its CRC check
+    // with a different error than the size check.
+    final at = _indexOf(bytes, utf8.encode(target));
+    expect(at, isNonNegative);
+    bytes[at] = 'y'.codeUnitAt(0);
+
+    expect(
+      () => decodeFreenote(bytes, importActor: 'I', maxEntrySize: 50000),
+      throwsA(
+        isA<FreenoteFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('"link"'), contains('declares 100000 bytes')),
+        ),
+      ),
+    );
   });
 
   test('declared entry sizes over the limits are refused', () {

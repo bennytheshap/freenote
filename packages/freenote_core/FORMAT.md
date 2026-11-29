@@ -40,7 +40,9 @@ collide with the layout above (`manifest.json`, `main.json`,
 ### Size limits
 
 Before decompressing anything, a reader checks each entry's declared
-uncompressed size and their running total. `freenote_core` refuses a package
+uncompressed size and their running total, reading only the ZIP's central
+directory. This covers every entry, symbolic links included, since some ZIP
+readers inflate link entries while listing the archive. `freenote_core` refuses a package
 in which one entry declares more than **2 GiB** or all entries together
 declare more than **4 GiB**, and never inflates an entry past its declared
 size.

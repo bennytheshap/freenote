@@ -303,27 +303,39 @@ Map<String, Uint8List> _readZip(
   int maxEntrySize,
   int maxTotalSize,
 ) {
-  final Archive archive;
+  // Read only the central directory first: ZipDecoder inflates some entries
+  // (symlinks) while decoding, so the sizes must be checked before it runs.
+  final List<(String, int)> declared;
   try {
-    archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    declared = [
+      for (final h in ZipDirectory().headers(
+        InputMemoryStream(bytes),
+        verify: true,
+      ))
+        (h.filename, h.file!.uncompressedSize),
+    ];
   } catch (e) {
     throw FreenoteFormatException('Not a readable ZIP: $e');
   }
   var total = 0;
-  for (final f in archive) {
-    if (!f.isFile) continue;
-    if (f.size < 0 || f.size > maxEntrySize) {
+  for (final (name, size) in declared) {
+    if (size < 0 || size > maxEntrySize) {
       throw FreenoteFormatException(
-        'Entry "${f.name}" declares ${f.size} bytes, '
-        'over the limit of $maxEntrySize',
+        'Entry "$name" declares $size bytes, over the limit of $maxEntrySize',
       );
     }
-    total += f.size;
+    total += size;
     if (total > maxTotalSize) {
       throw FreenoteFormatException(
         'Entries declare more than the total limit of $maxTotalSize bytes',
       );
     }
+  }
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  } catch (e) {
+    throw FreenoteFormatException('Not a readable ZIP: $e');
   }
   try {
     return {
