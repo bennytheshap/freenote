@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,7 @@ Future<AppState> launch(
   required FakeFileDialogs dialogs,
   Size? surfaceSize,
 }) async {
+  _applySimulatedPlatform();
   pinAppResumed(t.binding);
   final key = GlobalKey<NavigatorState>();
   final services = await app_main.createServices(
@@ -41,6 +43,26 @@ Future<AppState> launch(
   await t.pumpWidget(FreenoteApp(navigatorKey: key, state: state));
   await t.pump(const Duration(milliseconds: 150));
   return state;
+}
+
+/// `--dart-define=FREENOTE_TEST_PLATFORM=linux|windows` runs the flows with
+/// the Windows / Linux UI (PlainShell, in-window menu bar, Ctrl shortcuts,
+/// plain start view) on whatever host the tests run on, e.g. to rehearse the
+/// Linux CI smoke job on a Mac. Native services (file writer, bookmarks)
+/// still follow the real host. Without the define nothing changes.
+const _simulated = String.fromEnvironment('FREENOTE_TEST_PLATFORM');
+
+void _applySimulatedPlatform() {
+  final platform = switch (_simulated) {
+    '' => null,
+    'linux' => TargetPlatform.linux,
+    'windows' => TargetPlatform.windows,
+    'macos' => TargetPlatform.macOS,
+    _ => throw ArgumentError.value(_simulated, 'FREENOTE_TEST_PLATFORM'),
+  };
+  if (platform == null) return;
+  debugDefaultTargetPlatformOverride = platform;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
 }
 
 /// Makes the app behave as the active app for the rest of the test run.
@@ -78,7 +100,8 @@ void pinAppResumed(WidgetsBinding binding) {
 
 /// Presses [key] with Cmd on macOS or Ctrl elsewhere (and optionally Shift
 /// or Alt), through the real key event path, so the app's Shortcuts map
-/// dispatches it.
+/// dispatches it. The modifier follows [defaultTargetPlatform], the same
+/// source the app's shortcut table is built from.
 Future<void> chord(
   WidgetTester t,
   LogicalKeyboardKey key, {
@@ -93,7 +116,7 @@ Future<void> chord(
         'focus is parked on the root scope, so no Shortcuts would see the '
         'key; is the app lifecycle pinned (pinAppResumed)?',
   );
-  final primary = Platform.isMacOS
+  final primary = defaultTargetPlatform == TargetPlatform.macOS
       ? LogicalKeyboardKey.meta
       : LogicalKeyboardKey.control;
   await t.sendKeyDownEvent(primary);

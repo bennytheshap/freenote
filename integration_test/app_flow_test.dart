@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -114,32 +115,39 @@ void main() {
     expect(second.session!.presentation.slides, hasLength(2));
     expect(FreenoteToolBar.titleFor(second), 'Untitled — Edited');
     expect(
-      Platform.isMacOS ? find.byType(MacosWindow) : find.byType(PlainToolbar),
+      defaultTargetPlatform == TargetPlatform.macOS
+          ? find.byType(MacosWindow)
+          : find.byType(PlainToolbar),
       findsWidgets,
     );
     second.dispose();
   });
 
-  testWidgets('the native writer creates, replaces and reports errors', (
-    t,
-  ) async {
-    // Must reach the Runner's channel: no fallback to the Dart writer.
-    final writer = MacAtomicWriter(
-      fallback: (_, _) => throw StateError('native writer not registered'),
-    );
-    final path = p.join(tmp.path, 'w.freenote');
-    await writer.write(path, Uint8List.fromList([1, 2, 3]));
-    expect(File(path).readAsBytesSync(), [1, 2, 3]);
-    await writer.write(path, Uint8List.fromList([4, 5]));
-    expect(File(path).readAsBytesSync(), [4, 5]);
-    // Nothing is left beside the file.
-    expect(tmp.listSync().map((e) => p.basename(e.path)).toSet(), {
-      'support',
-      'w.freenote',
-    });
-    await expectLater(
-      writer.write(p.join(tmp.path, 'missing', 'w.freenote'), Uint8List(1)),
-      throwsA(isA<FileSystemException>()),
-    );
-  }, skip: !Platform.isMacOS);
+  testWidgets(
+    'the native writer creates, replaces and reports errors',
+    (t) async {
+      // Must reach the Runner's channel: no fallback to the Dart writer.
+      final writer = MacAtomicWriter(
+        fallback: (_, _) => throw StateError('native writer not registered'),
+      );
+      final path = p.join(tmp.path, 'w.freenote');
+      await writer.write(path, Uint8List.fromList([1, 2, 3]));
+      expect(File(path).readAsBytesSync(), [1, 2, 3]);
+      await writer.write(path, Uint8List.fromList([4, 5]));
+      expect(File(path).readAsBytesSync(), [4, 5]);
+      // Nothing is left beside the file.
+      expect(tmp.listSync().map((e) => p.basename(e.path)).toSet(), {
+        'support',
+        'w.freenote',
+      });
+      await expectLater(
+        writer.write(p.join(tmp.path, 'missing', 'w.freenote'), Uint8List(1)),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+    // macOS only: the channel is registered only by the macOS Runner;
+    // Windows and Linux use the Dart writer, covered by freenote_core's
+    // atomic_write_test. (testWidgets' skip takes no reason string.)
+    skip: !Platform.isMacOS,
+  );
 }
