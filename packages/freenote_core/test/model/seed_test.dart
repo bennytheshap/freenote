@@ -17,6 +17,68 @@ void main() {
     expect(projected.hashCode, full.hashCode);
   });
 
+  test('seedSlide with fresh ids duplicates contents under new ids', () {
+    final full = fullPresentation();
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Import', (tx) => seedPresentation(tx, full));
+    late ObjectId newId;
+    editor.transact(
+      'Duplicate',
+      (tx) => newId = seedSlide(tx, full.slides[0], index: 1),
+    );
+    final p = projectPresentation(editor.store);
+    expect(p.slides, hasLength(full.slides.length + 1));
+    expect(p.slides[1].id, newId);
+    expect(p.slides[0], full.slides[0]);
+    expect(p.slides[2], full.slides[1]);
+
+    Iterable<String> ids(List<SlideObject> os) sync* {
+      for (final o in os) {
+        yield o.id;
+        final c = o.object;
+        if (c is Group) yield* ids(c.children);
+      }
+    }
+
+    final original = ids(full.slides[0].contents).toList();
+    final copy = ids(p.slides[1].contents).toList();
+    expect(original.length, greaterThan(3));
+    expect(copy, hasLength(original.length));
+    expect(copy.toSet().intersection(original.toSet()), isEmpty);
+    expect(copy.toSet(), hasLength(copy.length));
+    expect(p.slides[1].id, isNot(full.slides[0].id));
+
+    // Same content once ids are normalised.
+    String normalised(Slide s, List<String> order) {
+      var json = jsonEncode(s.toJson());
+      for (var i = 0; i < order.length; i++) {
+        json = json.replaceAll('"${order[i]}"', '"id-$i"');
+      }
+      return json.replaceAll('"${s.id}"', '"slide"');
+    }
+
+    expect(normalised(p.slides[1], copy), normalised(full.slides[0], original));
+  });
+
+  test('seedSlide appends by default and keeps ids when asked', () {
+    final full = fullPresentation();
+    final editor = DocumentEditor(DocStore(), LamportClock('A'));
+    editor.transact('Import', (tx) => seedPresentation(tx, full));
+    final slide = full.slides[0];
+    editor.transact('Append', (tx) => seedSlide(tx, slide));
+    expect(projectPresentation(editor.store).slides.last.id, isNot(slide.id));
+
+    final other = DocumentEditor(DocStore(), LamportClock('B'));
+    other.transact(
+      'Empty',
+      (tx) => seedPresentation(tx, Presentation(slides: const [])),
+    );
+    other.transact('Keep', (tx) {
+      expect(seedSlide(tx, slide, freshIds: false), slide.id);
+    });
+    expect(projectPresentation(other.store).slides, [slide]);
+  });
+
   test('seed writes the documented store layout', () {
     final full = fullPresentation();
     final store = DocStore();

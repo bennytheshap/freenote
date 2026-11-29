@@ -856,8 +856,40 @@ final class Text {
     );
   }
 
+  /// Plain [s] split on `\n` into one paragraph per line, one run each.
+  ///
+  /// Paragraph *i* copies its [ParagraphProperties] from
+  /// `styleFrom.paragraphs[min(i, last)]` and its [CharacterProperties] from
+  /// that paragraph's first run. Without [styleFrom] (or where it has no
+  /// paragraphs or runs) defaults are used. The empty string gives `Text([])`.
+  factory Text.fromPlainText(String s, {Text? styleFrom}) {
+    if (s.isEmpty) return Text(const []);
+    final styles = styleFrom?.paragraphs ?? const <Paragraph>[];
+    final lines = s.split('\n');
+    return Text([
+      for (var i = 0; i < lines.length; i++)
+        () {
+          final style = styles.isEmpty
+              ? null
+              : styles[i < styles.length ? i : styles.length - 1];
+          return Paragraph(style?.properties ?? ParagraphProperties(), [
+            TextRun(
+              lines[i],
+              style == null || style.runs.isEmpty
+                  ? CharacterProperties()
+                  : style.runs.first.properties,
+            ),
+          ]);
+        }(),
+    ]);
+  }
+
   final List<Paragraph> paragraphs;
   final Map<String, Object?> unknown;
+
+  /// The runs' text joined, with paragraphs joined by `\n`.
+  String get plainText =>
+      paragraphs.map((p) => p.runs.map((r) => r.text).join()).join('\n');
 
   Map<String, Object?> toJson() => {
     'paragraphs': [for (final p in paragraphs) p.toJson()],

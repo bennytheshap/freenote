@@ -42,29 +42,46 @@ void seedPresentation(TxBuilder tx, Presentation p) {
     _seedObjects(tx, layout.id, ListName.contents, layout.contents);
   }
   for (final slide in p.slides) {
-    tx.create(
-      NodeType.slide,
-      id: slide.id,
-      parent: kPresentationId,
-      list: ListName.slides,
-      props: {
-        Prop.layout: ?slide.layout,
-        Prop.isSkipped: slide.isSkipped,
-        Prop.background: ?slide.background?.toJson(),
-        Prop.presenterNotes: ?slide.presenterNotes?.toJson(),
-        ..._prefixed(slide.unknown),
-      },
-    );
-    _seedObjects(tx, slide.id, ListName.contents, slide.contents);
+    seedSlide(tx, slide, freshIds: false);
   }
+}
+
+/// Creates [slide] and all its contents under [kPresentationId]'s
+/// [ListName.slides], at [index] (null appends), and returns the slide's id.
+///
+/// With [freshIds] the slide and every object, group children included, get
+/// new ids; otherwise all ids are kept. `unknown` maps are copied unchanged.
+ObjectId seedSlide(
+  TxBuilder tx,
+  Slide slide, {
+  int? index,
+  bool freshIds = true,
+}) {
+  final id = tx.create(
+    NodeType.slide,
+    id: freshIds ? null : slide.id,
+    parent: kPresentationId,
+    list: ListName.slides,
+    index: index,
+    props: {
+      Prop.layout: ?slide.layout,
+      Prop.isSkipped: slide.isSkipped,
+      Prop.background: ?slide.background?.toJson(),
+      Prop.presenterNotes: ?slide.presenterNotes?.toJson(),
+      ..._prefixed(slide.unknown),
+    },
+  );
+  _seedObjects(tx, id, ListName.contents, slide.contents, freshIds: freshIds);
+  return id;
 }
 
 void _seedObjects(
   TxBuilder tx,
   ObjectId parent,
   String list,
-  List<SlideObject> objects,
-) {
+  List<SlideObject> objects, {
+  bool freshIds = false,
+}) {
   for (final o in objects) {
     final c = o.object;
     final slideObjectProps = {
@@ -78,7 +95,7 @@ void _seedObjects(
     if (c is UnknownObject) {
       tx.create(
         c.variant,
-        id: o.id,
+        id: freshIds ? null : o.id,
         parent: parent,
         list: list,
         props: {...slideObjectProps, Prop.unknownRaw: c.raw},
@@ -118,9 +135,9 @@ void _seedObjects(
       Group() => (NodeType.group, const <String, Object?>{}),
       UnknownObject() => throw StateError('handled above'),
     };
-    tx.create(
+    final id = tx.create(
       type,
-      id: o.id,
+      id: freshIds ? null : o.id,
       parent: parent,
       list: list,
       props: {
@@ -141,7 +158,9 @@ void _seedObjects(
         ..._prefixed(c.unknown),
       },
     );
-    if (c is Group) _seedObjects(tx, o.id, ListName.children, c.children);
+    if (c is Group) {
+      _seedObjects(tx, id, ListName.children, c.children, freshIds: freshIds);
+    }
   }
 }
 
