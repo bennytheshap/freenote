@@ -3,12 +3,10 @@ import 'package:freenote_core/freenote_core.dart' as core;
 import 'package:macos_ui/macos_ui.dart';
 
 import '../../document/document_session.dart';
+import '../../themes/theme_catalog.dart';
 
-/// 16:9, the default slide size.
-const core.Size2 kWideSlideSize = (width: 1920, height: 1080);
-
-/// 4:3.
-const core.Size2 kStandardSlideSize = (width: 1024, height: 768);
+export '../../themes/theme_catalog.dart'
+    show kStandardSlideSize, kWideSlideSize;
 
 /// The Document tab: presentation-wide settings. Currently the slide size.
 class DocumentInspector extends StatelessWidget {
