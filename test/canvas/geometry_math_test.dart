@@ -1,0 +1,291 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:freenote/canvas/geometry_math.dart';
+import 'package:freenote_core/freenote_core.dart' as core;
+
+core.Geometry geo(
+  double x,
+  double y,
+  double w,
+  double h, {
+  double rotation = 0,
+  bool flipH = false,
+  bool flipV = false,
+}) => core.Geometry(
+  position: (x: x, y: y),
+  size: (width: w, height: h),
+  rotation: rotation,
+  flipHorizontal: flipH,
+  flipVertical: flipV,
+);
+
+Matcher near(Offset o) =>
+    predicate<Offset>((p) => (p - o).distance < 1e-9, 'is within 1e-9 of $o');
+
+Offset topLeftOf(core.Geometry g) => Offset(g.position.x, g.position.y);
+
+void main() {
+  test(
+    'corners of a 100x50 box at (10,20) with rotation 90 about its centre',
+    () {
+      final c = objectCorners(geo(10, 20, 100, 50, rotation: 90));
+      expect(c, hasLength(4));
+      expect(c[0], near(const Offset(35, 95)));
+      expect(c[1], near(const Offset(35, -5)));
+      expect(c[2], near(const Offset(85, -5)));
+      expect(c[3], near(const Offset(85, 95)));
+      expect(objectCenter(geo(10, 20, 100, 50)), const Offset(60, 45));
+    },
+  );
+
+  test('rotatedBounds of 100x100 rotated 45 has width about 141.421', () {
+    final r = rotatedBounds(geo(0, 0, 100, 100, rotation: 45));
+    expect(r.width, closeTo(100 * math.sqrt2, 1e-9));
+    expect(r.height, closeTo(100 * math.sqrt2, 1e-9));
+    expect(r.center.dx, closeTo(50, 1e-9));
+  });
+
+  test('unionBounds', () {
+    expect(unionBounds(const []), Rect.zero);
+    expect(
+      unionBounds([geo(0, 0, 10, 10), geo(20, 30, 10, 10)]),
+      const Rect.fromLTRB(0, 0, 30, 40),
+    );
+  });
+
+  test('hit test honours rotation', () {
+    final g = geo(0, 0, 100, 20, rotation: 90); // vertical bar around (50,10)
+    expect(hitObject(g, const Offset(10, 10)), isFalse); // inside axis box
+    expect(hitObject(g, const Offset(50, -30)), isTrue); // inside rotated
+    expect(hitObject(g, const Offset(50, 10)), isTrue);
+  });
+
+  test('hit tolerance expands the shape', () {
+    final g = geo(0, 0, 10, 10);
+    expect(hitObject(g, const Offset(12, 5)), isFalse);
+    expect(hitObject(g, const Offset(12, 5), tolerance: 3), isTrue);
+    expect(hitObject(g, const Offset(14, 5), tolerance: 3), isFalse);
+  });
+
+  test('toObjectSpace is the inverse of rotation', () {
+    final g = geo(10, 20, 100, 50, rotation: 90);
+    final corners = objectCorners(g);
+    expect(toObjectSpace(g, corners[0]), near(Offset.zero));
+    expect(toObjectSpace(g, corners[1]), near(const Offset(100, 0)));
+    expect(toObjectSpace(g, corners[2]), near(const Offset(100, 50)));
+    expect(toObjectSpace(g, corners[3]), near(const Offset(0, 50)));
+    expect(toObjectSpace(g, objectCenter(g)), near(const Offset(50, 25)));
+  });
+
+  test(
+    'resize bottomRight on a rotated box keeps top-left fixed in slide space',
+    () {
+      final g = geo(10, 20, 100, 50, rotation: 30);
+      final before = objectCorners(g)[0];
+      // Drag along the object's own x axis (slide direction of local +x).
+      final a = 30 * math.pi / 180;
+      final d = Offset(math.cos(a), -math.sin(a)) * 40;
+      final r = resizeByHandle(g, Handle.bottomRight, d);
+      expect(r.size.width, closeTo(140, 1e-9));
+      expect(r.size.height, closeTo(50, 1e-9));
+      expect(r.rotation, 30);
+      expect(objectCorners(r)[0], near(before));
+    },
+  );
+
+  test('resize on a 90 rotated box: dragging up in slide grows width', () {
+    final g = geo(10, 20, 100, 50, rotation: 90);
+    final before = objectCorners(g)[0];
+    final r = resizeByHandle(g, Handle.right, const Offset(0, -10));
+    expect(r.size.width, closeTo(110, 1e-9));
+    expect(r.size.height, closeTo(50, 1e-9));
+    expect(objectCorners(r)[0], near(before));
+    expect(objectCorners(r)[3], near(objectCorners(g)[3]));
+  });
+
+  test('negative delta shrinks, left handle keeps right edge', () {
+    final g = geo(10, 20, 100, 50);
+    final r = resizeByHandle(g, Handle.left, const Offset(30, 0));
+    expect(r.size.width, closeTo(70, 1e-9));
+    expect(r.position.x, closeTo(40, 1e-9));
+    expect(r.position.y, 20);
+  });
+
+  test('keepAspect keeps ratio on corner handles', () {
+    final g = geo(0, 0, 100, 50, rotation: 20);
+    final r = resizeByHandle(
+      g,
+      Handle.bottomRight,
+      const Offset(60, 5),
+      keepAspect: true,
+    );
+    expect(r.size.width / r.size.height, closeTo(2, 1e-9));
+    expect(r.size.width, greaterThan(100));
+    expect(objectCorners(r)[0], near(objectCorners(g)[0]));
+    // Edge handles ignore keepAspect.
+    final e = resizeByHandle(
+      g,
+      Handle.right,
+      const Offset(20, 0),
+      keepAspect: true,
+    );
+    expect(e.size.height, 50);
+  });
+
+  test('fromCenter keeps the centre fixed', () {
+    final g = geo(10, 20, 100, 50, rotation: 33);
+    final r = resizeByHandle(
+      g,
+      Handle.topLeft,
+      const Offset(-10, -7),
+      fromCenter: true,
+    );
+    expect(objectCenter(r), near(objectCenter(g)));
+    expect(r.size.width, greaterThan(100));
+    final e = resizeByHandle(
+      g,
+      Handle.bottom,
+      const Offset(3, 9),
+      fromCenter: true,
+    );
+    expect(objectCenter(e), near(objectCenter(g)));
+  });
+
+  test('resize never yields size below minimum', () {
+    final g = geo(10, 20, 100, 50, rotation: 15);
+    final r = resizeByHandle(g, Handle.bottomRight, const Offset(-900, -900));
+    expect(r.size.width, kMinObjectSize);
+    expect(r.size.height, kMinObjectSize);
+    expect(objectCorners(r)[0], near(objectCorners(g)[0]));
+    final k = resizeByHandle(
+      g,
+      Handle.topLeft,
+      const Offset(900, 900),
+      keepAspect: true,
+    );
+    expect(k.size.width, greaterThanOrEqualTo(kMinObjectSize));
+    expect(k.size.height, greaterThanOrEqualTo(kMinObjectSize));
+    expect(k.size.width / k.size.height, closeTo(2, 1e-9));
+  });
+
+  test('resize preserves flips, unknown keys; non-finite delta is zero', () {
+    final g = core.Geometry(
+      position: (x: 1, y: 2),
+      size: (width: 30, height: 40),
+      rotation: 10,
+      flipHorizontal: true,
+      flipVertical: true,
+      positionUnknown: const {'p': 1},
+      sizeUnknown: const {'s': 2},
+      unknown: const {'u': 3},
+    );
+    final r = resizeByHandle(g, Handle.bottomRight, const Offset(5, 5));
+    expect(r.flipHorizontal && r.flipVertical, isTrue);
+    expect(r.positionUnknown, {'p': 1});
+    expect(r.sizeUnknown, {'s': 2});
+    expect(r.unknown, {'u': 3});
+    final n = resizeByHandle(
+      g,
+      Handle.bottomRight,
+      const Offset(double.nan, double.infinity),
+    );
+    expect(n.size, g.size);
+    expect(n.position.x, closeTo(1, 1e-9));
+    expect(n.position.y, closeTo(2, 1e-9));
+  });
+
+  test('rotationFromPointer: above is 0, left is 90, snap rounds to 15', () {
+    final g = geo(0, 0, 100, 100);
+    expect(rotationFromPointer(g, const Offset(50, -100)), closeTo(0, 1e-9));
+    expect(rotationFromPointer(g, const Offset(-100, 50)), closeTo(90, 1e-9));
+    expect(rotationFromPointer(g, const Offset(200, 50)), closeTo(-90, 1e-9));
+    expect(rotationFromPointer(g, const Offset(50, 200)), closeTo(180, 1e-9));
+    // 20 degrees CCW from straight up: x = -tan(20)*100 left.
+    final p = Offset(50 - 100 * math.tan(20 * math.pi / 180), -50);
+    expect(rotationFromPointer(g, p), closeTo(20, 1e-9));
+    expect(rotationFromPointer(g, p, snap: true), 15);
+    final q = Offset(50 - 100 * math.tan(23 * math.pi / 180), -50);
+    expect(rotationFromPointer(g, q, snap: true), 30);
+  });
+
+  test('applyTransform moves, scales and rotates a child with its box', () {
+    final oldBox = geo(0, 0, 100, 100);
+    final child = geo(0, 0, 20, 10); // centre (10,5), offset (-40,-45)
+    // Move + scale 2x horizontally.
+    final scaled = applyTransform(child, oldBox, geo(100, 0, 200, 100));
+    expect(scaled.size.width, closeTo(40, 1e-9));
+    expect(scaled.size.height, closeTo(10, 1e-9));
+    expect(objectCenter(scaled), near(const Offset(200 - 80, 5)));
+    // Rotate 90 about the box centre.
+    final rot = applyTransform(
+      child,
+      oldBox,
+      geo(0, 0, 100, 100, rotation: 90),
+    );
+    expect(rot.rotation, closeTo(90, 1e-9));
+    // offset (-40,-45) rotated 90 CCW -> (-45, 40); centre (5, 90).
+    expect(objectCenter(rot), near(const Offset(5, 90)));
+    expect(rot.size, child.size);
+  });
+
+  test('group box 0 -> 0 transform returns the child unchanged', () {
+    final box = geo(5, 5, 100, 80, rotation: 20);
+    final child = core.Geometry(
+      position: (x: 9, y: 11),
+      size: (width: 20, height: 10),
+      rotation: 7,
+      flipHorizontal: true,
+      unknown: const {'k': 1},
+    );
+    expect(applyTransform(child, box, box), child);
+    final zero = geo(0, 0, 0, 0);
+    expect(applyTransform(child, zero, zero), child);
+  });
+
+  test('applyTransform with zero-size old box does not produce NaN', () {
+    final child = geo(0, 0, 10, 10);
+    final r = applyTransform(child, geo(0, 0, 0, 0), geo(10, 10, 50, 50));
+    expect(isFiniteGeometry(r), isTrue);
+  });
+
+  test('non-finite input rejected', () {
+    expect(sanitizeGeometry(geo(double.nan, 0, 10, 10)), isNull);
+    expect(sanitizeGeometry(geo(0, 0, double.infinity, 10)), isNull);
+    expect(sanitizeGeometry(geo(0, 0, 10, 10, rotation: double.nan)), isNull);
+    expect(sanitizeGeometry(geo(0, 0, 0, 10)), isNull);
+    expect(sanitizeGeometry(geo(0, 0, 10, -1)), isNull);
+    expect(sanitizeGeometry(geo(0, 0, 2, 10))!.size.width, 4);
+    expect(sanitizeGeometry(geo(0, 0, 10, 10, rotation: 270))!.rotation, -90);
+    expect(sanitizeGeometry(geo(0, 0, 10, 10, rotation: -180))!.rotation, 180);
+    expect(isFiniteGeometry(geo(0, 0, 10, 10)), isTrue);
+    expect(isFiniteGeometry(geo(0, 0, double.nan, 10)), isFalse);
+    expect(sanitizeGeometry(geo(1e300, 0, 1e300, 10)), isNotNull);
+  });
+
+  test('boundingGeometry of rotated children encloses every corner', () {
+    final gs = [
+      geo(0, 0, 100, 40, rotation: 30),
+      geo(200, 100, 50, 50, rotation: 45, flipH: true),
+    ];
+    final b = boundingGeometry(gs);
+    expect(b.rotation, 0);
+    final r = Rect.fromLTWH(
+      b.position.x,
+      b.position.y,
+      b.size.width,
+      b.size.height,
+    );
+    for (final g in gs) {
+      for (final c in objectCorners(g)) {
+        expect(c.dx, greaterThanOrEqualTo(r.left - 1e-9));
+        expect(c.dx, lessThanOrEqualTo(r.right + 1e-9));
+        expect(c.dy, greaterThanOrEqualTo(r.top - 1e-9));
+        expect(c.dy, lessThanOrEqualTo(r.bottom + 1e-9));
+      }
+    }
+    final e = boundingGeometry(const []);
+    expect(e.size, (width: 0.0, height: 0.0));
+  });
+}
