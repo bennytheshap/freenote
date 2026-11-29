@@ -59,11 +59,17 @@ Offset screenOf(WidgetTester t, Offset p) {
   return t.getTopLeft(find.byType(SlideView)) + p * view.scale;
 }
 
-Future<TestGesture> press(WidgetTester t, Offset screen) => t.startGesture(
-  screen,
-  kind: PointerDeviceKind.mouse,
-  buttons: kPrimaryMouseButton,
-);
+/// A mouse press at [screen], time-stamped with the test clock so the
+/// canvas's click counter sees real intervals.
+Future<TestGesture> press(WidgetTester t, Offset screen) async {
+  final g = await t.createGesture(
+    kind: PointerDeviceKind.mouse,
+    buttons: kPrimaryMouseButton,
+  );
+  final now = t.binding.clock.now().microsecondsSinceEpoch;
+  await g.down(screen, timeStamp: Duration(microseconds: now));
+  return g;
+}
 
 /// Drags from slide point [from] by [screenDelta] in screen pixels.
 Future<void> dragObject(WidgetTester t, Offset from, Offset screenDelta) async {
@@ -181,6 +187,73 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await t.pump();
     expect(app.canvasFocused, isFalse);
+  });
+
+  testWidgets('switching zoom mode keeps canvas focus and arrow nudge', (
+    t,
+  ) async {
+    final s = fixtureSession();
+    final app = await pumpCanvas(t, s);
+    final g = await press(t, screenOf(t, const Offset(150, 150)));
+    await g.up();
+    await t.pump();
+    expect(app.canvasFocused, isTrue);
+    app.zoom = const ZoomPercent(1);
+    await t.pump();
+    await t.pump();
+    expect(app.canvasFocused, isTrue);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(posOf(s, 'a'), const Offset(101, 100));
+    app.zoom = const ZoomFit();
+    await t.pump();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(posOf(s, 'a'), const Offset(102, 100));
+  });
+
+  testWidgets('a press right after a cancel or a drag is a single click', (
+    t,
+  ) async {
+    final s = sessionWith(
+      oneSlide([
+        groupOf('gr', [
+          rect('c1', geo(x: 500, y: 600)),
+          rect('c2', geo(x: 700, y: 600)),
+        ]),
+      ]),
+    );
+    await pumpCanvas(t, s);
+    final at = screenOf(t, const Offset(550, 650));
+    // Press, cancel with Esc, release; then press again at once.
+    var g = await press(t, at);
+    await t.pump(); // The press focuses the canvas.
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await g.up();
+    await t.pump(const Duration(milliseconds: 50));
+    g = await press(t, at);
+    await g.up();
+    await t.pump();
+    expect(s.selection, ObjectSelection('s1', {'gr'}));
+    // Drag away and back (no net move), then press again at once.
+    await t.pump(const Duration(milliseconds: 400));
+    g = await press(t, at);
+    await g.moveBy(const Offset(30, 0));
+    await g.moveBy(const Offset(-30, 0));
+    await g.up();
+    await t.pump(const Duration(milliseconds: 50));
+    g = await press(t, at);
+    await g.up();
+    await t.pump();
+    expect(s.selection, ObjectSelection('s1', {'gr'}));
+    // Control: a real double click enters the group.
+    await t.pump(const Duration(milliseconds: 400));
+    g = await press(t, at);
+    await g.up();
+    await t.pump(const Duration(milliseconds: 50));
+    g = await press(t, at);
+    await g.up();
+    await t.pump();
+    expect(s.selection, ObjectSelection('s1', {'c1'}));
   });
 
   testWidgets('esc cancels a drag', (t) async {

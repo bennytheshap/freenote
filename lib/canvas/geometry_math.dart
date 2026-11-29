@@ -225,6 +225,22 @@ bool isFiniteGeometry(core.Geometry g) =>
     g.size.height.isFinite &&
     g.rotation.isFinite;
 
+/// [g] with a width or height <= 0 raised to [kMinObjectSize] (stored
+/// files may hold zero-size objects, such as a flat line), or null when any
+/// number is non-finite. Lets a command that moves an object repair its
+/// size instead of having [sanitizeGeometry] reject it.
+core.Geometry? repairedSize(core.Geometry g) {
+  if (!isFiniteGeometry(g)) return null;
+  if (g.size.width > 0 && g.size.height > 0) return g;
+  return _with(
+    g,
+    size: (
+      width: g.size.width > 0 ? g.size.width : kMinObjectSize,
+      height: g.size.height > 0 ? g.size.height : kMinObjectSize,
+    ),
+  );
+}
+
 /// [g] with sizes clamped to [kMinObjectSize] and rotation normalised, or
 /// null when any number is non-finite or a size is not positive.
 core.Geometry? sanitizeGeometry(core.Geometry g) {

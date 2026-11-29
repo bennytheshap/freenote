@@ -112,10 +112,7 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
 
   void _onApp() {
     final app = _app!;
-    if (app.modalOpen || !identical(app.session, widget.session)) {
-      _controller.cancel();
-      _pointer = null;
-    }
+    if (app.modalOpen || !identical(app.session, widget.session)) _cancel();
   }
 
   // ----------------------------------------------------------------- input
@@ -161,7 +158,9 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
   void _onUp(PointerUpEvent e) {
     if (e.pointer != _pointer) return;
     _pointer = null;
-    if (_blocked) return _controller.cancel();
+    if (_blocked) return _cancel();
+    // A press after a drag starts a new click run.
+    if (_controller.dragging) _clicks.reset();
     _controller.pointerUp(_slidePoint(e.localPosition), _modifiers());
   }
 
@@ -171,6 +170,7 @@ class _CanvasInteractionState extends State<CanvasInteraction> {
 
   void _cancel() {
     _pointer = null;
+    _clicks.reset();
     _controller.cancel();
   }
 

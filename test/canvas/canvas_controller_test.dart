@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/canvas/canvas_controller.dart';
+import 'package:freenote/canvas/geometry_math.dart';
 import 'package:freenote/document/document_session.dart';
 import 'package:freenote/document/selection.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -349,6 +350,58 @@ void main() {
       expect(session.revision, rev);
       expect(posOf('a'), const Offset(100, 100));
     });
+  });
+
+  group('zero-size objects', () {
+    /// A zero-height line `ln` (100,800 300x0) beside `a`.
+    void useLine() {
+      c.dispose();
+      session.dispose();
+      session = sessionWith(
+        oneSlide([
+          rect('a', geo(x: 100, y: 100, w: 200, h: 200)),
+          rect('ln', geo(x: 100, y: 800, w: 300, h: 0)),
+        ]),
+      );
+      c = CanvasController(session: session, scale: () => scale);
+    }
+
+    test('dragging a zero-height line commits a Move with the height '
+        'clamped', () {
+      useLine();
+      session.select(objs({'ln'}));
+      final rev = session.revision;
+      c.pointerDown(const Offset(200, 800), none);
+      c.pointerMove(const Offset(220, 830), none);
+      expect(c.preview['ln']!.position, (x: 120.0, y: 830.0));
+      c.pointerUp(const Offset(220, 830), none);
+      expect(session.revision, rev + 1);
+      expect(session.undo.undoLabel, 'Move');
+      expect(geoOf('ln').position, (x: 120.0, y: 830.0));
+      expect(geoOf('ln').size, (width: 300.0, height: kMinObjectSize));
+      expect(c.gesture, isA<IdleGesture>());
+    });
+
+    test('a marquee selection with a zero-height line moves both', () {
+      useLine();
+      drag(const Offset(50, 50), const Offset(450, 850));
+      expect(session.selection, objs({'a', 'ln'}));
+      drag(const Offset(150, 150), const Offset(160, 150));
+      expect(posOf('a'), const Offset(110, 100));
+      expect(posOf('ln'), const Offset(110, 800));
+      expect(geoOf('ln').size.height, kMinObjectSize);
+      expect(session.undo.undoLabel, 'Move');
+    });
+  });
+
+  test('repairedSize clamps sizes <= 0 and rejects non-finite', () {
+    expect(repairedSize(geo(x: 1, y: 2, w: 0, h: -3))!.size, (
+      width: kMinObjectSize,
+      height: kMinObjectSize,
+    ));
+    expect(repairedSize(geo(w: 50, h: 2))!.size, (width: 50.0, height: 2.0));
+    expect(repairedSize(geo(x: double.nan)), isNull);
+    expect(repairedSize(geo(w: double.infinity)), isNull);
   });
 
   test('canDragAt reports selectable unlocked objects', () {

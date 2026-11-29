@@ -343,19 +343,27 @@ final class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Commits a move as one edit. A zero-size mover is repaired
+  /// ([repairedSize]) and a non-finite one skipped. A pointer handler must
+  /// never throw: a rejected edit writes nothing.
   void _commitMove(MoveGesture g, Offset d) {
     if (!d.dx.isFinite || !d.dy.isFinite || d == Offset.zero) return;
-    if (g.duplicate) {
-      session.select(
-        ObjectSelection(g.slide, {for (final o in g.movers) o.id}),
-      );
-      session.duplicateObjects(offset: d);
-      return;
+    try {
+      if (g.duplicate) {
+        session.select(
+          ObjectSelection(g.slide, {for (final o in g.movers) o.id}),
+        );
+        session.duplicateObjects(offset: d);
+        return;
+      }
+      final moved = {
+        for (final o in g.movers)
+          o.id: ?repairedSize(translatedObject(o, d.dx, d.dy).object.geometry),
+      };
+      if (moved.isNotEmpty) session.setGeometry(moved, label: 'Move');
+    } on ArgumentError {
+      // Nothing was written; the gesture is already reset.
     }
-    session.setGeometry({
-      for (final o in g.movers)
-        o.id: translatedObject(o, d.dx, d.dy).object.geometry,
-    }, label: 'Move');
   }
 
   void _commitMarquee(MarqueeGesture g, Rect rect) {

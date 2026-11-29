@@ -158,14 +158,17 @@ extension ObjectCommands on DocumentSession {
   }
 
   /// Moves the selected movable objects by [d]. A non-finite or zero [d]
-  /// does nothing.
+  /// does nothing. A zero-size object is repaired ([repairedSize]); one
+  /// with a non-finite geometry is skipped.
   void nudge(Offset d) {
     if (!d.dx.isFinite || !d.dy.isFinite || d == Offset.zero) return;
     final moved = {
       for (final l in _movableTopLevel)
-        l.object.id: _shift(l.object.object.geometry, d.dx, d.dy),
+        l.object.id: ?repairedSize(
+          _shift(l.object.object.geometry, d.dx, d.dy),
+        ),
     };
-    if (moved.isEmpty || !moved.values.every(isFiniteGeometry)) return;
+    if (moved.isEmpty) return;
     setGeometry(moved, label: 'Nudge');
   }
 

@@ -20,6 +20,10 @@ double fitScale(core.Size2 slide, Size viewport, {double margin = 40}) {
 
 const _kPadding = 40.0;
 
+/// One key per window (app state), so the interactive canvas keeps its
+/// state (focus, gesture) when a zoom-mode change reparents it.
+final _canvasKeys = Expando<GlobalKey>('canvas interaction');
+
 /// The grey work area showing the focused slide, fitted or at a fixed zoom.
 class CanvasViewport extends StatelessWidget {
   const CanvasViewport({super.key = const Key('canvas')});
@@ -72,6 +76,7 @@ class CanvasViewport extends StatelessWidget {
               boxShadow: [BoxShadow(color: Color(0x33000000), spreadRadius: 1)],
             ),
             child: CanvasInteraction(
+              key: _canvasKeys[app] ??= GlobalKey(),
               session: session!,
               slide: slide,
               slideSize: size,

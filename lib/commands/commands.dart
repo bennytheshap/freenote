@@ -77,7 +77,7 @@ final class FreenoteCommands {
       CommandId.save ||
       CommandId.duplicate ||
       CommandId.saveAs => idle && s != null,
-      CommandId.cut ||
+      CommandId.cut => s != null && !_canvasOverSlides,
       CommandId.copy ||
       CommandId.paste ||
       CommandId.selectAll ||
@@ -92,6 +92,7 @@ final class FreenoteCommands {
       CommandId.redo => s?.undo.canRedo ?? false,
       CommandId.delete =>
         s != null &&
+            !_canvasOverSlides &&
             (s.selection is ObjectSelection
                 ? s.hasObjectSelection
                 : s.canDeleteSlides),
@@ -476,6 +477,14 @@ final class FreenoteCommands {
   }
 
   /// Whether keyboard focus is in an editable text field.
+  /// The canvas holds focus (no text field inside it) while slides, not
+  /// objects, are selected: Delete and Cut then do nothing, as in Keynote,
+  /// rather than act on slides the user is not looking at.
+  bool get _canvasOverSlides =>
+      app.canvasFocused &&
+      app.session?.selection is SlideSelection &&
+      !_editingText;
+
   bool get _editingText {
     final context = primaryFocus?.context;
     return context != null &&

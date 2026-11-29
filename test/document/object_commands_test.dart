@@ -727,6 +727,17 @@ void main() {
       expectOneStep(s, unlocked, 'Nudge');
     });
 
+    test('nudge repairs a zero-height line instead of throwing', () {
+      final s = sessionWith(
+        oneSlide([rect('ln', geo(x: 10, y: 10, w: 300, h: 0))]),
+      );
+      sel(s, ['ln']);
+      s.nudge(const Offset(1, 2));
+      expect(geoOf(s, 'ln').position, (x: 11.0, y: 12.0));
+      expect(geoOf(s, 'ln').size, (width: 300.0, height: kMinObjectSize));
+      expect(s.undo.undoLabel, 'Nudge');
+    });
+
     test('nudging a group moves its children', () {
       final s = sessionWith(samplePresentation());
       sel(s, ['gr']);
