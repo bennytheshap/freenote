@@ -105,7 +105,11 @@ final class ObjectStyleDef {
     this.textColor,
     this.mask,
     Map<String, Object?> unknown = const {},
-  }) : unknown = Map.unmodifiable(unknown);
+  }) : unknown = Map.unmodifiable(unknown) {
+    if (!opacity.isFinite || opacity < 0 || opacity > 1) {
+      throw ArgumentError.value(opacity, 'opacity', 'must be within 0..1');
+    }
+  }
 
   factory ObjectStyleDef.fromJson(Object? json) {
     final r = PropReader(asMap(json, 'object style'), 'object style');
@@ -285,11 +289,14 @@ final class Stylesheet {
 
   /// Replaces the style named [def]`.name` in place, or appends it.
   Stylesheet withParagraphStyle(ParagraphStyleDef def) {
-    final i = paragraphStyles.indexWhere((s) => s.name == def.name);
-    return _copy(
-      paragraphStyles: i < 0 ? [...paragraphStyles, def] : [...paragraphStyles]
-        ..[i] = def,
-    );
+    final list = [...paragraphStyles];
+    final i = list.indexWhere((s) => s.name == def.name);
+    if (i < 0) {
+      list.add(def);
+    } else {
+      list[i] = def;
+    }
+    return _copy(paragraphStyles: list);
   }
 
   /// Replaces the style of [kind] with [def]`.id` in place, or appends it.

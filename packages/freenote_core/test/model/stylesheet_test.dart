@@ -150,4 +150,86 @@ void main() {
     expect(ss.isEmpty, isFalse);
     expect(Stylesheet.empty.isEmpty, isTrue);
   });
+
+  test('withParagraphStyle appends a new style keeping order and unknown', () {
+    final ss = Stylesheet(
+      paragraphStyles: [ParagraphStyleDef(name: 'A')],
+      unknown: {'x': 1},
+    ).withParagraphStyle(ParagraphStyleDef(name: 'B'));
+    expect([for (final s in ss.paragraphStyles) s.name], ['A', 'B']);
+    expect(ss.unknown, {'x': 1});
+    final fromEmpty = Stylesheet.empty.withParagraphStyle(
+      ParagraphStyleDef(name: 'Z'),
+    );
+    expect(fromEmpty.paragraphStyles.single.name, 'Z');
+  });
+
+  test('unknown keys appear unchanged and untagged in the snapshot', () {
+    final p = Presentation(
+      stylesheet: Stylesheet.fromJson({
+        'paragraph_styles': [
+          {'name': 'A', 'x_ps': true},
+        ],
+        'object_styles': {
+          'text': [
+            {
+              'id': 't',
+              'x_os': {
+                'k': [1, 2],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    final ss = presentationToSnapshot(p)['stylesheet'] as Map<String, Object?>;
+    final ps = (ss['paragraph_styles'] as List).single as Map;
+    expect(ps['x_ps'], true);
+    expect(ps['type_identifier'], '${kTypeIdentifierPrefix}paragraph-style');
+    final os = ((ss['object_styles'] as Map)['text'] as List).single as Map;
+    expect(os['x_os'], {
+      'k': [1, 2],
+    });
+    expect(os['type_identifier'], '${kTypeIdentifierPrefix}object-style');
+  });
+
+  test('malformed stylesheet values survive Presentation, snapshot and store '
+      'and are written back raw', () {
+    final raw = <String, Object?>{
+      'palette': 'nope',
+      'object_styles': {
+        'shape': [
+          {'id': 's', 'opacity': 2},
+        ],
+      },
+    };
+    final p = Presentation.fromJson({
+      'id': 'x',
+      'stylesheet': raw,
+      'layouts': <Object?>[],
+      'slides': <Object?>[],
+    });
+    expect(p.stylesheet.toJson(), raw);
+    expect(
+      (p.toJson()['stylesheet'] as Map<String, Object?>)['palette'],
+      'nope',
+    );
+    expect(
+      presentationFromSnapshot(presentationToSnapshot(p)).stylesheet.toJson(),
+      raw,
+    );
+    final store = DocStore();
+    DocumentEditor(
+      store,
+      LamportClock('A'),
+    ).transact('Import', (tx) => seedPresentation(tx, p));
+    expect(projectPresentation(store).stylesheet.toJson(), raw);
+  });
+
+  test('ObjectStyleDef constructor rejects invalid opacity', () {
+    for (final bad in [-0.1, 1.5, double.nan, double.infinity]) {
+      expect(() => ObjectStyleDef(id: 'x', opacity: bad), throwsArgumentError);
+    }
+    expect(ObjectStyleDef(id: 'x', opacity: 0).opacity, 0);
+  });
 }
