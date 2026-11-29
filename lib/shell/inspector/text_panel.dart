@@ -16,6 +16,11 @@ import 'fields.dart';
 
 export '../../themes/font_catalog.dart' show kBundledFonts;
 
+/// Sizes offered by the font size menu; any other size can be typed.
+const _kFontSizePresets = [
+  8, 9, 10, 11, 12, 14, 18, 24, 28, 32, 36, 48, 60, 72, 96, 120, 144, //
+];
+
 final _kDefaultTextColor = core.Color(0, 0, 0, 1);
 
 /// The Format > Text tab: font, style (bold/italic/underline), size, color,
@@ -539,6 +544,26 @@ class _TextPanelState extends State<TextPanel> {
                           core.CharacterProperties(fontSize: v),
                         ),
                       ),
+                    ),
+                    const SizedBox(width: 2),
+                    MacosPulldownButton(
+                      key: const Key('text_size_presets'),
+                      icon: FreenoteIcons.chevronDown,
+                      items: canEdit
+                          ? [
+                              for (final size in _kFontSizePresets)
+                                MacosPulldownMenuItem(
+                                  title: Text('$size'),
+                                  onTap: () => _applyChar(
+                                    'Font Size',
+                                    editableIds,
+                                    core.CharacterProperties(
+                                      fontSize: size.toDouble(),
+                                    ),
+                                  ),
+                                ),
+                            ]
+                          : null,
                     ),
                     const SizedBox(width: 8),
                     ColorField(

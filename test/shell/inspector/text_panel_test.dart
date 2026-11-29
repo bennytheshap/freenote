@@ -811,4 +811,29 @@ void main() {
       expect(props.underline, isTrue);
     });
   });
+
+  testWidgets('font size menu lists presets and applies the chosen size', (
+    t,
+  ) async {
+    final s = _sessionWith([
+      core.Textbox(geometry: _geo(), text: core.Text.fromPlainText('Hello')),
+    ]);
+    final slide = s.presentation.slides.single;
+    s.select(ObjectSelection(slide.id, {slide.contents.single.id}));
+    await _pumpText(t, s);
+
+    await t.tap(find.byKey(const Key('text_size_presets')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('48').last);
+    await t.pumpAndSettle();
+
+    expect(s.undo.undoLabel, 'Font Size');
+    final tb =
+        core
+                .locateObject(s.presentation, slide.contents.single.id)!
+                .object
+                .object
+            as core.Textbox;
+    expect(tb.text.paragraphs.single.runs.single.properties.fontSize, 48);
+  });
 }

@@ -38,6 +38,7 @@ abstract final class FreenoteIcons {
   static const IconData distributeV = LucideIcons.alignVerticalDistributeCenter;
   static const IconData minus = LucideIcons.minus;
   static const IconData plus = LucideIcons.plus;
+  static const IconData chevronDown = LucideIcons.chevronDown;
 
   // Text and Image inspector.
   static const IconData bold = LucideIcons.bold;
