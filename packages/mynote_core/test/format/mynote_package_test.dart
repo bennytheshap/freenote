@@ -120,10 +120,59 @@ void main() {
       utf8.decode(entries['history/ops.jsonl']!),
     );
     expect(lines.map(jsonDecode).toList(), _logJson(doc.store));
-    // Entries are deflated.
+    // Media is stored as it is; everything else is deflated.
     for (final f in ZipDecoder().decodeBytes(bytes)) {
-      expect(f.compression, CompressionType.deflate, reason: f.name);
+      expect(
+        f.compression,
+        f.name.startsWith('Data/')
+            ? CompressionType.none
+            : CompressionType.deflate,
+        reason: f.name,
+      );
     }
+  });
+
+  test('declared entry sizes over the limits are refused', () {
+    final media = Uint8List(1000000);
+    final doc = MynoteDocument(
+      store: _storeOf(fullPresentation()),
+      media: {'big.bin': media, 'other.bin': Uint8List(10)},
+    );
+    final bytes = encodeMynote(doc);
+    expect(kMaxMynoteEntrySize, 2 * 1024 * 1024 * 1024);
+    expect(kMaxMynoteTotalSize, 4 * 1024 * 1024 * 1024);
+    final total = [for (final f in ZipDecoder().decodeBytes(bytes)) f.size]
+        .reduce((a, b) => a + b);
+
+    // Within the limits (exactly at them) it opens.
+    final ok = decodeMynote(
+      bytes,
+      importActor: 'I',
+      maxEntrySize: total,
+      maxTotalSize: total,
+    );
+    expect(ok.media['big.bin'], media);
+
+    expect(
+      () => decodeMynote(bytes, importActor: 'I', maxEntrySize: 999999),
+      throwsA(
+        isA<MynoteFormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('Data/big.bin'),
+        ),
+      ),
+    );
+    expect(
+      () => decodeMynote(bytes, importActor: 'I', maxTotalSize: total - 1),
+      throwsA(
+        isA<MynoteFormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('total'),
+        ),
+      ),
+    );
   });
 
   test('file without history is seeded from main.json', () {

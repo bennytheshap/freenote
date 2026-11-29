@@ -1,4 +1,5 @@
-/// The `.mynote` package: a deflated ZIP holding
+/// The `.mynote` package: a ZIP (media entries stored, the others deflated)
+/// holding
 ///
 /// - `manifest.json`: `{"format": "mynote", "format_version": "1.0",
 ///   "generator": "Mynote VERSION"}`
@@ -31,6 +32,14 @@ import 'snapshot_json.dart';
 
 /// The version of this package, written as the manifest's `generator`.
 const kMynoteCoreVersion = '0.1.0';
+
+/// The largest declared uncompressed size of one entry [decodeMynote]
+/// accepts by default: 2 GiB.
+const kMaxMynoteEntrySize = 2 * 1024 * 1024 * 1024;
+
+/// The largest declared uncompressed size of all entries together
+/// [decodeMynote] accepts by default: 4 GiB.
+const kMaxMynoteTotalSize = 4 * 1024 * 1024 * 1024;
 
 const _manifestName = 'manifest.json';
 const _mainName = 'main.json';
@@ -165,10 +174,12 @@ String? _unsafeReason(String name) {
 /// Encodes [doc] as a `.mynote` ZIP.
 Uint8List encodeMynote(MynoteDocument doc) {
   final archive = Archive();
-  void add(String name, List<int> bytes) {
-    archive.addFile(
-      ArchiveFile.bytes(name, bytes)..compression = CompressionType.deflate,
-    );
+  void add(
+    String name,
+    List<int> bytes, {
+    CompressionType compression = CompressionType.deflate,
+  }) {
+    archive.addFile(ArchiveFile.bytes(name, bytes)..compression = compression);
   }
 
   add(
@@ -195,7 +206,8 @@ Uint8List encodeMynote(MynoteDocument doc) {
   }
   add(_opsName, utf8.encode(ops.toString()));
   for (final MapEntry(:key, :value) in doc.media.entries) {
-    add('$_dataPrefix$key', value);
+    // Media is usually compressed already; store it as it is.
+    add('$_dataPrefix$key', value, compression: CompressionType.none);
   }
   for (final MapEntry(:key, :value) in doc.extraEntries.entries) {
     if (key.endsWith('/')) {
@@ -213,12 +225,24 @@ Uint8List encodeMynote(MynoteDocument doc) {
 /// is replayed into a fresh store and `main.json` is otherwise ignored. Otherwise the
 /// store is seeded from `main.json` with ops stamped by [importActor].
 ///
-/// Throws [MynoteFormatException] for a bad ZIP, a missing or invalid
-/// `manifest.json` or `main.json`, or a malformed op; throws
+/// Before any entry is decompressed, each entry's declared uncompressed
+/// size is checked against [maxEntrySize] and their sum against
+/// [maxTotalSize] (defaults [kMaxMynoteEntrySize] and
+/// [kMaxMynoteTotalSize]); the ZIP reader never inflates an entry past its
+/// declared size.
+///
+/// Throws [MynoteFormatException] for a bad ZIP, an entry or a total over
+/// the size limits, a missing or invalid `manifest.json` or `main.json`, or
+/// a malformed op; throws
 /// [UnsupportedFormatVersion] for a major version above
 /// [FormatVersion.current]. Never touches the file system.
-MynoteDocument decodeMynote(Uint8List bytes, {required ActorId importActor}) {
-  final entries = _readZip(bytes);
+MynoteDocument decodeMynote(
+  Uint8List bytes, {
+  required ActorId importActor,
+  int maxEntrySize = kMaxMynoteEntrySize,
+  int maxTotalSize = kMaxMynoteTotalSize,
+}) {
+  final entries = _readZip(bytes, maxEntrySize, maxTotalSize);
 
   final version = _readManifest(entries.remove(_manifestName));
   final main = entries.remove(_mainName);
@@ -272,9 +296,36 @@ MynoteDocument decodeMynote(Uint8List bytes, {required ActorId importActor}) {
 }
 
 /// Every entry of the ZIP, by name; directory entries have empty bytes.
-Map<String, Uint8List> _readZip(Uint8List bytes) {
+///
+/// Checks the declared sizes against the limits before reading any content.
+Map<String, Uint8List> _readZip(
+  Uint8List bytes,
+  int maxEntrySize,
+  int maxTotalSize,
+) {
+  final Archive archive;
   try {
-    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  } catch (e) {
+    throw MynoteFormatException('Not a readable ZIP: $e');
+  }
+  var total = 0;
+  for (final f in archive) {
+    if (!f.isFile) continue;
+    if (f.size < 0 || f.size > maxEntrySize) {
+      throw MynoteFormatException(
+        'Entry "${f.name}" declares ${f.size} bytes, '
+        'over the limit of $maxEntrySize',
+      );
+    }
+    total += f.size;
+    if (total > maxTotalSize) {
+      throw MynoteFormatException(
+        'Entries declare more than the total limit of $maxTotalSize bytes',
+      );
+    }
+  }
+  try {
     return {
       for (final f in archive)
         f.name: f.isFile ? Uint8List.fromList(f.content) : Uint8List(0),
