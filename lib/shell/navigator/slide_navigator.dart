@@ -9,6 +9,7 @@ import '../../app/scope.dart';
 import '../../document/document_session.dart';
 import '../../document/selection.dart';
 import '../../document/slide_commands.dart';
+import '../canvas/slide_view.dart' show resolveSlideLayout;
 import 'slide_thumbnail.dart';
 
 /// The slide list: click, ⌘/Ctrl-click and ⇧-click selection, arrow keys,
@@ -264,6 +265,8 @@ class _NavigatorState extends State<_Navigator> {
                         focused: s.id == focusId,
                         media: (id) => session.media[id],
                         images: FreenoteScope.of(context).images,
+                        layout: resolveSlideLayout(presentation, s),
+                        stylesheet: presentation.stylesheet,
                       ),
                     ),
                   );

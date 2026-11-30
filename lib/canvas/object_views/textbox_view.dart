@@ -41,11 +41,16 @@ class TextboxView extends StatelessWidget {
     required this.id,
     required this.object,
     this.hideText = false,
+    this.text,
   });
 
   final core.ObjectId id;
   final core.Textbox object;
   final bool hideText;
+
+  /// Shown instead of the object's own text (a placeholder prompt or a live
+  /// slide number).
+  final core.Text? text;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +68,7 @@ class TextboxView extends StatelessWidget {
               ),
             ),
           ),
-        if (!hideText) TextOverlay(id: id, text: object.text),
+        if (!hideText) TextOverlay(id: id, text: text ?? object.text),
       ],
     );
   }

@@ -144,4 +144,224 @@ void main() {
     final painter = SlideBackgroundPainter(g);
     expect(painter.fill, g);
   });
+
+  // --- Layouts, placeholders and semantics -------------------------------
+
+  final geo = core.Geometry(
+    position: (x: 20, y: 20),
+    size: (width: 300, height: 80),
+  );
+  final stylesheet = core.Stylesheet(
+    paragraphStyles: [
+      core.ParagraphStyleDef(
+        name: 'Title',
+        character: core.CharacterProperties(
+          fontName: 'Inter',
+          fontSize: 40,
+          color: core.Color(0, 0, 0, 1),
+        ),
+      ),
+    ],
+  );
+
+  Future<void> pump(
+    WidgetTester t,
+    core.Slide slide, {
+    core.SlideLayout? layout,
+    int? slideNumber,
+    bool hints = true,
+    String? highlight,
+  }) => t.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: SlideView(
+          slide: slide,
+          slideSize: (width: 400, height: 200),
+          layout: layout,
+          stylesheet: stylesheet,
+          slideNumber: slideNumber,
+          showPlaceholderHints: hints,
+          dropHighlightId: highlight,
+        ),
+      ),
+    ),
+  );
+
+  testWidgets('paints the layout background when slide.background is null and '
+      'excludes layout chrome from semantics', (t) async {
+    final handle = t.ensureSemantics();
+    final bg = core.ColorFill(core.Color(0, 0, 1, 1));
+    final layout = core.SlideLayout(
+      id: 'l',
+      name: 'L',
+      background: bg,
+      contents: [
+        core.SlideObject(
+          id: 'deco',
+          sourceKind: core.SourceKind.layout,
+          object: core.ShapeObject(
+            geometry: geo,
+            path: core.ShapePath('rectangle', const {}),
+          ),
+        ),
+      ],
+    );
+    await pump(
+      t,
+      core.Slide(id: 's', layout: 'L'),
+      layout: layout,
+    );
+    expect(painterOf(t).fill, bg);
+    // The decorative shape is painted…
+    expect(find.byType(ShapeView), findsOneWidget);
+    // …but is not in the semantics tree.
+    expect(find.bySemanticsLabel('Rectangle'), findsNothing);
+
+    // A slide background overrides the layout's.
+    final own = core.ColorFill(core.Color(1, 0, 0, 1));
+    await pump(
+      t,
+      core.Slide(id: 's', layout: 'L', background: own),
+      layout: layout,
+    );
+    expect(painterOf(t).fill, own);
+    handle.dispose();
+  });
+
+  testWidgets('user shapes expose a semantic description', (t) async {
+    final handle = t.ensureSemantics();
+    await pump(
+      t,
+      core.Slide(
+        id: 's',
+        contents: [
+          core.SlideObject(
+            id: 'a',
+            object: core.ShapeObject(
+              geometry: geo,
+              path: core.ShapePath('rectangle', const {}),
+            ),
+          ),
+          core.SlideObject(
+            id: 'b',
+            object: core.ShapeObject(
+              geometry: geo,
+              path: core.ShapePath('ellipse', const {}),
+              description: 'A red dot',
+            ),
+          ),
+        ],
+      ),
+    );
+    expect(find.bySemanticsLabel('Rectangle'), findsOneWidget);
+    expect(find.bySemanticsLabel('A red dot'), findsOneWidget);
+    handle.dispose();
+  });
+
+  core.SlideObject numberPlaceholder() => core.SlideObject(
+    id: 'n',
+    sourceKind: core.SourceKind.placeholder,
+    placeholderType: core.PlaceholderType.slideNumber,
+    object: core.Textbox(
+      geometry: geo,
+      text: core.Text([
+        core.Paragraph(core.ParagraphProperties(styleName: 'Title'), [
+          core.TextRun('#', core.CharacterProperties()),
+        ]),
+      ]),
+    ),
+  );
+
+  testWidgets('slideNumber placeholder renders the live number, not #', (
+    t,
+  ) async {
+    final handle = t.ensureSemantics();
+    await pump(
+      t,
+      core.Slide(id: 's', contents: [numberPlaceholder()]),
+      slideNumber: 4,
+    );
+    final spans = t
+        .widgetList<RichText>(find.byType(RichText))
+        .map((r) => r.text.toPlainText())
+        .toList();
+    expect(spans, contains('4'));
+    expect(spans, isNot(contains('#')));
+    expect(find.bySemanticsLabel('Slide number 4'), findsOneWidget);
+    handle.dispose();
+  });
+
+  core.SlideObject emptyTitle() => core.SlideObject(
+    id: 't',
+    sourceKind: core.SourceKind.placeholder,
+    placeholderType: core.PlaceholderType.title,
+    placeholderUnknown: const {'prompt': 'Title'},
+    object: core.Textbox(
+      geometry: geo,
+      autoGrow: false,
+      shrinkToFit: true,
+      text: core.Text([
+        core.Paragraph(core.ParagraphProperties(styleName: 'Title'), const []),
+      ]),
+    ),
+  );
+
+  testWidgets('empty text placeholder shows a styled prompt only when hints '
+      'are on', (t) async {
+    final handle = t.ensureSemantics();
+    await pump(t, core.Slide(id: 's', contents: [emptyTitle()]));
+    final prompt = t
+        .widgetList<RichText>(find.byType(RichText))
+        .singleWhere((r) => r.text.toPlainText() == 'Title');
+    expect(prompt.text.style?.fontSize ?? 0, greaterThan(0));
+    expect(
+      t.getSemantics(find.bySemanticsLabel('Title')).flagsCollection.isHeader,
+      isTrue,
+    );
+
+    await pump(t, core.Slide(id: 's', contents: [emptyTitle()]), hints: false);
+    expect(
+      t
+          .widgetList<RichText>(find.byType(RichText))
+          .where((r) => r.text.toPlainText() == 'Title'),
+      isEmpty,
+    );
+    handle.dispose();
+  });
+
+  testWidgets('empty media placeholder shows icon, badge, drop ring and '
+      'semantic description', (t) async {
+    final handle = t.ensureSemantics();
+    final media = core.SlideObject(
+      id: 'm',
+      sourceKind: core.SourceKind.placeholder,
+      placeholderType: core.PlaceholderType.object,
+      object: core.ImageObject(
+        geometry: geo,
+        resource: core.Resource.indirect(''),
+        description: 'Slide photo placeholder',
+      ),
+    );
+    final slide = core.Slide(id: 's', contents: [media]);
+    await pump(t, slide);
+    expect(find.byKey(const ValueKey('media_badge_m')), findsOneWidget);
+    expect(find.byKey(const ValueKey('media_ring_m')), findsNothing);
+    expect(find.bySemanticsLabel('Slide photo placeholder'), findsOneWidget);
+
+    await pump(t, slide, highlight: 'm');
+    expect(find.byKey(const ValueKey('media_ring_m')), findsOneWidget);
+
+    await pump(t, slide, hints: false);
+    expect(find.byKey(const ValueKey('media_badge_m')), findsNothing);
+    handle.dispose();
+  });
+
+  testWidgets('resolveSlideLayout finds the layout by name', (t) async {
+    final l = core.SlideLayout(id: 'l', name: 'Photo');
+    final p = core.Presentation(layouts: [l]);
+    expect(resolveSlideLayout(p, core.Slide(id: 's', layout: 'Photo')), l);
+    expect(resolveSlideLayout(p, core.Slide(id: 's', layout: 'x')), isNull);
+    expect(resolveSlideLayout(p, core.Slide(id: 's')), isNull);
+  });
 }

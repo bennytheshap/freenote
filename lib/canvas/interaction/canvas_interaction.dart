@@ -502,6 +502,14 @@ class CanvasInteractionState extends State<CanvasInteraction> {
 
   /// The gesture preview, plus the live (auto-grown) box of the edited text
   /// box so its fill and stroke follow the editor.
+  /// The 1-based position of the slide, for a slide number placeholder.
+  int? _slideNumber() {
+    final i = widget.session.presentation.slides.indexWhere(
+      (s) => s.id == widget.slide.id,
+    );
+    return i < 0 ? null : i + 1;
+  }
+
   Map<core.ObjectId, core.Geometry> _overrides() {
     final e = _edit;
     final g = e?.liveGeometry;
@@ -547,6 +555,12 @@ class CanvasInteractionState extends State<CanvasInteraction> {
                       images: widget.images,
                       overrides: _overrides(),
                       hiddenText: _edit?.object,
+                      layout: resolveSlideLayout(
+                        widget.session.presentation,
+                        widget.slide,
+                      ),
+                      stylesheet: widget.session.presentation.stylesheet,
+                      slideNumber: _slideNumber(),
                     ),
                   ),
                 ),

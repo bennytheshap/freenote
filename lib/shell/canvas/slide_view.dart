@@ -20,6 +20,11 @@ class SlideView extends StatelessWidget {
     this.images,
     this.overrides = const {},
     this.hiddenText,
+    this.layout,
+    this.stylesheet,
+    this.slideNumber,
+    this.showPlaceholderHints = true,
+    this.dropHighlightId,
   });
 
   final core.Slide slide;
@@ -32,6 +37,43 @@ class SlideView extends StatelessWidget {
   final Map<core.ObjectId, core.Geometry> overrides;
   final core.ObjectId? hiddenText;
 
+  /// The slide's layout: supplies the background (unless the slide has its
+  /// own) and the decorative chrome painted behind the slide's objects.
+  final core.SlideLayout? layout;
+
+  /// Resolves paragraph styles for placeholder prompts.
+  final core.Stylesheet? stylesheet;
+
+  /// The 1-based position shown by a slide number placeholder.
+  final int? slideNumber;
+
+  /// Whether empty placeholders draw their prompt / media frame. Off for
+  /// thumbnails and presenting.
+  final bool showPlaceholderHints;
+
+  /// A media placeholder to draw a drop highlight ring around.
+  final core.ObjectId? dropHighlightId;
+
+  Widget _scaled(Widget child, {bool announce = true}) => Positioned.fill(
+    child: ExcludeSemantics(
+      excluding: !announce,
+      child: ClipRect(
+        child: Transform.scale(
+          scale: scale,
+          alignment: Alignment.topLeft,
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: slideSize.width,
+            maxWidth: slideSize.width,
+            minHeight: slideSize.height,
+            maxHeight: slideSize.height,
+            child: child,
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
@@ -41,35 +83,51 @@ class SlideView extends StatelessWidget {
         children: [
           Positioned.fill(
             child: CustomPaint(
-              painter: SlideBackgroundPainter(slide.background),
+              painter: SlideBackgroundPainter(
+                slide.background ?? layout?.background,
+              ),
             ),
           ),
-          Positioned.fill(
-            child: ClipRect(
-              child: Transform.scale(
-                scale: scale,
-                alignment: Alignment.topLeft,
-                child: OverflowBox(
-                  alignment: Alignment.topLeft,
-                  minWidth: slideSize.width,
-                  maxWidth: slideSize.width,
-                  minHeight: slideSize.height,
-                  maxHeight: slideSize.height,
-                  child: ObjectsLayer(
-                    objects: slide.contents,
-                    media: media,
-                    images: images,
-                    overrides: overrides,
-                    hiddenText: hiddenText,
-                  ),
-                ),
+          if (layout case final layout?)
+            // Decorative chrome: painted, but not announced.
+            _scaled(
+              announce: false,
+              ObjectsLayer(
+                objects: [
+                  for (final o in layout.contents)
+                    if (o.sourceKind == core.SourceKind.layout) o,
+                ],
+                media: media,
+                images: images,
               ),
+            ),
+          _scaled(
+            ObjectsLayer(
+              objects: slide.contents,
+              media: media,
+              images: images,
+              overrides: overrides,
+              hiddenText: hiddenText,
+              stylesheet: stylesheet,
+              slideNumber: slideNumber,
+              showPlaceholderHints: showPlaceholderHints,
+              dropHighlightId: dropHighlightId,
             ),
           ),
         ],
       ),
     );
   }
+}
+
+/// The layout [s] uses (by name), or null.
+core.SlideLayout? resolveSlideLayout(core.Presentation p, core.Slide s) {
+  final name = s.layout;
+  if (name == null) return null;
+  for (final l in p.layouts) {
+    if (l.name == name) return l;
+  }
+  return null;
 }
 
 /// Paints a slide background fill over its whole canvas: a solid colour, a

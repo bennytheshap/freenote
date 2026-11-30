@@ -289,3 +289,27 @@ Path _mark(LineEnd kind, Offset at, Offset d, double w) {
       return Path();
   }
 }
+
+/// A short human description of a shape for assistive technology, such as
+/// `Square` or `Rounded rectangle`, from its preset and proportions.
+String defaultShapeDescription(core.ShapePath path, core.Size2 size) {
+  final square = (size.width - size.height).abs() <= 0.5;
+  return switch (path.preset) {
+    'rectangle' => square ? 'Square' : 'Rectangle',
+    'rounded_rectangle' => square ? 'Rounded square' : 'Rounded rectangle',
+    'ellipse' => square ? 'Circle' : 'Ellipse',
+    'triangle' => 'Triangle',
+    'right_triangle' => 'Right triangle',
+    'arrow' => 'Arrow',
+    'double_arrow' => 'Double arrow',
+    'star' => 'Star',
+    'polygon' => 'Polygon',
+    'callout' => 'Callout',
+    'line' =>
+      (path.params[ShapeParam.startEnd] ?? 0) == LineEnd.arrow.index ||
+              (path.params[ShapeParam.endEnd] ?? 0) == LineEnd.arrow.index
+          ? 'Arrow line'
+          : 'Line',
+    _ => 'Shape',
+  };
+}

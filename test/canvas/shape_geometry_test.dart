@@ -293,4 +293,31 @@ void main() {
       expect(kShapeDefaults, contains(preset));
     }
   });
+
+  test('defaultShapeDescription names shapes by kind and proportions', () {
+    String d(String preset, [double w = 200, double h = 100]) =>
+        defaultShapeDescription(sp(preset), (width: w, height: h));
+    expect(d('rectangle', 100, 100), 'Square');
+    expect(d('rectangle'), 'Rectangle');
+    expect(d('ellipse', 80, 80), 'Circle');
+    expect(d('ellipse'), 'Ellipse');
+    expect(d('rounded_rectangle', 50, 50), 'Rounded square');
+    expect(d('rounded_rectangle'), 'Rounded rectangle');
+    expect(d('triangle'), 'Triangle');
+    expect(d('right_triangle'), 'Right triangle');
+    expect(d('arrow'), 'Arrow');
+    expect(d('double_arrow'), 'Double arrow');
+    expect(d('star'), 'Star');
+    expect(d('polygon'), 'Polygon');
+    expect(d('callout'), 'Callout');
+    expect(d('line'), 'Line');
+    expect(
+      defaultShapeDescription(
+        core.ShapePath('line', const {ShapeParam.endEnd: 1}),
+        (width: 100, height: 0),
+      ),
+      'Arrow line',
+    );
+    expect(d('mystery'), 'Shape');
+  });
 }

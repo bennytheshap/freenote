@@ -41,6 +41,8 @@ class SlideThumbnail extends StatelessWidget {
     required this.focused,
     this.media,
     this.images,
+    this.layout,
+    this.stylesheet,
   });
 
   final core.Slide slide;
@@ -55,6 +57,11 @@ class SlideThumbnail extends StatelessWidget {
   /// Where image bytes come from; without it images are grey boxes.
   final MediaLookup? media;
   final MediaImages? images;
+
+  /// The slide's layout and the document stylesheet, for the layout
+  /// background, chrome and styled placeholders.
+  final core.SlideLayout? layout;
+  final core.Stylesheet? stylesheet;
 
   @override
   Widget build(BuildContext context) {
@@ -91,6 +98,10 @@ class SlideThumbnail extends StatelessWidget {
               scale: scale,
               media: media,
               images: images,
+              layout: layout,
+              stylesheet: stylesheet,
+              slideNumber: number,
+              showPlaceholderHints: false,
             ),
           ),
         ),
