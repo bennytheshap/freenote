@@ -25,8 +25,10 @@ const kCanvasTextEditorKey = 'canvas_text';
 /// [commit] writes the text as ONE `Edit Text` edit (with the new height of
 /// an auto-growing text box and its enclosing groups refitted), and nothing
 /// when the text is unchanged. With `ending: true` a text box whose text is
-/// empty is deleted in that same edit instead. A box is never deleted for
-/// any other reason (a just-inserted 'Text' placeholder stays).
+/// empty is deleted in that same edit instead, unless it is a layout
+/// placeholder (which stays, with its styled empty paragraph, so its prompt
+/// returns). A box is never deleted for any other reason (a just-inserted
+/// 'Text' placeholder stays).
 ///
 /// While the user has uncommitted changes they win over changes arriving
 /// in the store ([syncFromStore] keeps them; the next commit overwrites);
@@ -40,8 +42,32 @@ final class TextEditSession implements TextEditHandle {
     final o = _locate()!;
     isTextbox = o is core.Textbox;
     _baseline = _display(o);
-    controller = RichTextController(_baseline);
+    controller = RichTextController(
+      _baseline,
+      initialTypingStyle: _paragraphStyleFor(_baseline),
+    );
   }
+
+  /// The stylesheet's character properties for an empty text's paragraph
+  /// style, so the first character typed matches the placeholder's theme.
+  core.CharacterProperties? _paragraphStyleFor(core.Text text) {
+    if (text.plainText.isNotEmpty || text.paragraphs.isEmpty) return null;
+    final name = text.paragraphs.first.properties.styleName;
+    if (name == null) return null;
+    return session.presentation.stylesheet.paragraphStyle(name)?.character;
+  }
+
+  /// Whether the edited text box is a layout placeholder (never deleted when
+  /// emptied).
+  bool get isPlaceholder =>
+      core.locateObject(session.presentation, object)?.object.sourceKind ==
+      core.SourceKind.placeholder;
+
+  /// Whether the edited text box shrinks its text to fit.
+  bool get shrinkToFit => switch (_locate()) {
+    core.Textbox(:final shrinkToFit) => shrinkToFit,
+    _ => false,
+  };
 
   final DocumentSession session;
   final core.ObjectId object;
@@ -136,7 +162,10 @@ final class TextEditSession implements TextEditHandle {
     final o = _locate();
     if (o == null) return;
     final text = controller.toText();
-    if (ending && o is core.Textbox && text.plainText.isEmpty) {
+    if (ending &&
+        o is core.Textbox &&
+        text.plainText.isEmpty &&
+        !isPlaceholder) {
       _delete();
       return;
     }

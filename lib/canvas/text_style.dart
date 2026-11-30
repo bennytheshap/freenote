@@ -37,9 +37,9 @@ TextAlign alignOf(core.ParagraphAlignment a) => switch (a) {
 };
 
 /// The style a run adds over its surroundings; null properties inherit.
-TextStyle runStyle(core.CharacterProperties c) => TextStyle(
+TextStyle runStyle(core.CharacterProperties c, {double scale = 1}) => TextStyle(
   fontFamily: c.fontName,
-  fontSize: c.fontSize,
+  fontSize: c.fontSize == null ? null : c.fontSize! * scale,
   fontWeight: switch (c.bold) {
     true => FontWeight.w700,
     false => FontWeight.w400,
@@ -59,20 +59,31 @@ TextStyle runStyle(core.CharacterProperties c) => TextStyle(
 );
 
 /// The runs of [p] as spans over [base].
-List<TextSpan> runSpans(core.Paragraph p) => [
-  for (final r in p.runs) TextSpan(text: r.text, style: runStyle(r.properties)),
+List<TextSpan> runSpans(core.Paragraph p, {double scale = 1}) => [
+  for (final r in p.runs)
+    TextSpan(
+      text: r.text,
+      style: runStyle(r.properties, scale: scale),
+    ),
 ];
 
 /// The whole text as one span tree: one child per run, with a `\n` child
 /// between paragraphs.
-TextSpan buildSpan(core.Text t, {TextStyle? base}) {
+TextSpan buildSpan(core.Text t, {TextStyle? base, double fontScale = 1.0}) {
   final children = <TextSpan>[];
   for (var i = 0; i < t.paragraphs.length; i++) {
     if (i > 0) children.add(const TextSpan(text: '\n'));
-    children.addAll(runSpans(t.paragraphs[i]));
+    children.addAll(runSpans(t.paragraphs[i], scale: fontScale));
   }
-  return TextSpan(style: base ?? baseTextStyle(), children: children);
+  return TextSpan(
+    style: _scaledBase(base ?? baseTextStyle(), fontScale),
+    children: children,
+  );
 }
+
+TextStyle _scaledBase(TextStyle base, double scale) => scale == 1.0
+    ? base
+    : base.copyWith(fontSize: (base.fontSize ?? kDefaultTextSize) * scale);
 
 /// The marker of paragraph [paragraphIndex]: empty for a non-list paragraph.
 /// Numbers and letters count over the preceding paragraphs of the same level
@@ -113,13 +124,20 @@ double paragraphIndent(core.Paragraph p) => _isList(p)
     ? math.max(0, p.properties.listLevel) * kListIndent + kMarkerWidth
     : 0;
 
-TextStyle _paragraphBase(core.Paragraph p, TextStyle base) =>
-    base.copyWith(height: kLineHeight * p.properties.lineSpacing);
+TextStyle _paragraphBase(
+  core.Paragraph p,
+  TextStyle base, [
+  double scale = 1,
+]) => _scaledBase(
+  base,
+  scale,
+).copyWith(height: kLineHeight * p.properties.lineSpacing);
 
-StrutStyle _strut(core.Paragraph p, TextStyle base) {
+/// [base] is already scaled; [scale] scales the runs' own sizes.
+StrutStyle _strut(core.Paragraph p, TextStyle base, [double scale = 1]) {
   var size = base.fontSize ?? kDefaultTextSize;
   for (final r in p.runs) {
-    size = math.max(size, r.properties.fontSize ?? 0);
+    size = math.max(size, (r.properties.fontSize ?? 0) * scale);
   }
   return StrutStyle(
     fontFamily: base.fontFamily,
@@ -135,34 +153,79 @@ core.Paragraph _emptyParagraph() => core.Paragraph(core.ParagraphProperties(), [
 List<core.Paragraph> _paragraphsOf(core.Text t) =>
     t.paragraphs.isEmpty ? [_emptyParagraph()] : t.paragraphs;
 
-/// Total height of [t] laid out in a box [width] wide, including the
-/// [kTextInset] on top and bottom. Empty text is one line.
-double measureTextHeight(core.Text t, double width) {
-  final base = baseTextStyle();
-  final inner = math.max(0.0, width - 2 * kTextInset);
+/// Height of [t] laid out [width] wide with every font size scaled by
+/// [scale], without insets. Empty text is one line.
+double _contentHeight(core.Text t, double width, double scale, TextStyle base) {
   var h = 0.0;
   for (final p in _paragraphsOf(t)) {
-    final pb = _paragraphBase(p, base);
+    final pb = _paragraphBase(p, base, scale);
     final tp = TextPainter(
-      text: TextSpan(style: pb, children: runSpans(p)),
+      text: TextSpan(
+        style: pb,
+        children: runSpans(p, scale: scale),
+      ),
       textDirection: TextDirection.ltr,
       textAlign: alignOf(p.properties.alignment),
-      strutStyle: _strut(p, pb),
-    )..layout(maxWidth: math.max(0.0, inner - paragraphIndent(p)));
+      strutStyle: _strut(p, pb, scale),
+    )..layout(maxWidth: math.max(0.0, width - paragraphIndent(p)));
     h += tp.height;
     tp.dispose();
   }
-  return h + 2 * kTextInset;
+  return h;
+}
+
+/// Total height of [t] laid out in a box [width] wide, including the
+/// [kTextInset] on top and bottom. Empty text is one line.
+double measureTextHeight(core.Text t, double width) {
+  final inner = math.max(0.0, width - 2 * kTextInset);
+  return _contentHeight(t, inner, 1.0, baseTextStyle()) + 2 * kTextInset;
+}
+
+/// The font scale in [minScale]..1 at which [text] fits [innerBox] (the box
+/// less its insets): 1.0 when it already fits, the largest scale that fits
+/// (to within 0.5%) when it overflows, [minScale] when even that overflows.
+/// A box that is empty or not finite returns 1.0. Stored sizes are never
+/// changed: the caller scales when painting.
+double computeShrinkScale(
+  core.Text text,
+  Size innerBox, {
+  double minScale = 0.25,
+  TextStyle? base,
+}) {
+  final w = innerBox.width, h = innerBox.height;
+  if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) return 1.0;
+  final b = base ?? baseTextStyle();
+  bool fits(double s) => _contentHeight(text, w, s, b) <= h;
+  if (fits(1.0)) return 1.0;
+  if (!fits(minScale)) return minScale;
+  var lo = minScale, hi = 1.0;
+  for (var i = 0; i < 10; i++) {
+    final mid = (lo + hi) / 2;
+    if (fits(mid)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
 }
 
 /// The paragraphs of a text stacked top to bottom, each its own [RichText]
 /// (so alignment, spacing and list indentation are per paragraph). It
 /// lays out exactly as [measureTextHeight] measures, minus the insets.
 class TextBlock extends StatelessWidget {
-  const TextBlock({super.key, required this.text, this.base});
+  const TextBlock({
+    super.key,
+    required this.text,
+    this.base,
+    this.fontScale = 1.0,
+  });
 
   final core.Text text;
   final TextStyle? base;
+
+  /// Multiplies every font size (shrink-to-fit); stored sizes are untouched.
+  final double fontScale;
 
   @override
   Widget build(BuildContext context) {
@@ -183,17 +246,20 @@ class TextBlock extends StatelessWidget {
   }
 
   Widget _paragraph(core.Paragraph p, String marker, TextStyle base) {
-    final pb = _paragraphBase(p, base);
+    final pb = _paragraphBase(p, base, fontScale);
     final body = RichText(
-      text: TextSpan(style: pb, children: runSpans(p)),
+      text: TextSpan(
+        style: pb,
+        children: runSpans(p, scale: fontScale),
+      ),
       textDirection: TextDirection.ltr,
       textAlign: alignOf(p.properties.alignment),
-      strutStyle: _strut(p, pb),
+      strutStyle: _strut(p, pb, fontScale),
     );
     if (!_isList(p)) return body;
     final markerStyle = p.runs.isEmpty
         ? pb
-        : pb.merge(runStyle(p.runs.first.properties));
+        : pb.merge(runStyle(p.runs.first.properties, scale: fontScale));
     return Padding(
       padding: EdgeInsets.only(
         left: math.max(0, p.properties.listLevel) * kListIndent,
@@ -206,7 +272,7 @@ class TextBlock extends StatelessWidget {
             child: RichText(
               text: TextSpan(text: marker, style: markerStyle),
               textDirection: TextDirection.ltr,
-              strutStyle: _strut(p, pb),
+              strutStyle: _strut(p, pb, fontScale),
             ),
           ),
           Expanded(child: body),

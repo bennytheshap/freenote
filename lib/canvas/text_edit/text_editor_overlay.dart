@@ -151,8 +151,17 @@ class _TextEditorOverlayState extends State<TextEditorOverlay>
         size = math.max(size, r.properties.fontSize ?? 0);
       }
     }
+    // Shrink-to-fit scales the painted sizes live; stored ones are untouched.
+    final scale = edit.shrinkToFit
+        ? computeShrinkScale(text, Size(w - 2 * kTextInset, h - 2 * kTextInset))
+        : 1.0;
+    edit.controller.fontScale = scale;
+    size *= scale;
     final base = baseTextStyle();
-    final style = base.copyWith(height: kLineHeight * spacing);
+    final style = base.copyWith(
+      fontSize: (base.fontSize ?? kDefaultTextSize) * scale,
+      height: kLineHeight * spacing,
+    );
     final editable = EditableText(
       key: editableTextKey,
       controller: edit.controller,

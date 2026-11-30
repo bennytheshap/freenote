@@ -876,4 +876,138 @@ void main() {
     expect(editorState(t).widget.controller.text.length, big.length);
     expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
   });
+
+  // --- Placeholders -------------------------------------------------------
+
+  final titleStyle = core.ParagraphStyleDef(
+    name: 'Title',
+    character: core.CharacterProperties(
+      fontName: 'Playfair Display',
+      fontSize: 64,
+      bold: true,
+      color: core.Color(0.1, 0.2, 0.3, 1),
+    ),
+  );
+
+  core.SlideObject placeholder(
+    String id,
+    core.PlaceholderType type,
+    core.Text text,
+  ) => core.SlideObject(
+    id: id,
+    sourceKind: core.SourceKind.placeholder,
+    placeholderType: type,
+    placeholderUnknown: const {'prompt': 'Title'},
+    object: core.Textbox(
+      geometry: geo(x: 200, y: 200, w: 600, h: 100),
+      autoGrow: false,
+      shrinkToFit: true,
+      text: text,
+    ),
+  );
+
+  core.Text emptyTitle() => core.Text([
+    core.Paragraph(core.ParagraphProperties(styleName: 'Title'), const []),
+  ]);
+
+  DocumentSession placeholderSession(
+    core.PlaceholderType type,
+    core.Text text,
+  ) {
+    final s = sessionWith(
+      core.Presentation(
+        slides: [
+          core.Slide(id: 's1', contents: [placeholder('ph', type, text)]),
+        ],
+      ),
+    );
+    s.edit('Seed styles', (tx) {
+      tx.set(
+        core.kPresentationId,
+        core.Prop.stylesheet,
+        core.Stylesheet(paragraphStyles: [titleStyle]).toJson(),
+      );
+    });
+    return s;
+  }
+
+  testWidgets('clearing placeholder text keeps placeholder with styleName', (
+    t,
+  ) async {
+    final s = placeholderSession(core.PlaceholderType.title, emptyTitle());
+    await pumpCanvas(t, s);
+    await doubleClick(t, const Offset(500, 250));
+    expect(editor, findsOneWidget);
+
+    await setValue(t, 'Hello');
+    await setValue(t, '');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+
+    expect(core.locateObject(s.presentation, 'ph'), isNotNull);
+    final text = textOf(s, 'ph');
+    expect(text.plainText, '');
+    expect(text.paragraphs.single.properties.styleName, 'Title');
+  });
+
+  testWidgets('typing into an empty placeholder inherits the paragraph style', (
+    t,
+  ) async {
+    final s = placeholderSession(core.PlaceholderType.title, emptyTitle());
+    await pumpCanvas(t, s);
+    await doubleClick(t, const Offset(500, 250));
+    await setValue(t, 'Hi');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+
+    final run = textOf(s, 'ph').paragraphs.single.runs.single;
+    expect(run.text, 'Hi');
+    expect(run.properties.fontName, 'Playfair Display');
+    expect(run.properties.fontSize, 64);
+    expect(run.properties.bold, isTrue);
+    expect(run.properties.color, core.Color(0.1, 0.2, 0.3, 1));
+  });
+
+  testWidgets('double-click on slide number does not open the editor', (
+    t,
+  ) async {
+    final s = placeholderSession(
+      core.PlaceholderType.slideNumber,
+      core.Text([
+        core.Paragraph(core.ParagraphProperties(styleName: 'Title'), [
+          core.TextRun('#', core.CharacterProperties()),
+        ]),
+      ]),
+    );
+    final app = await pumpCanvas(t, s);
+    await doubleClick(t, const Offset(500, 250));
+    expect(editor, findsNothing);
+    expect(app.textEdit, isNull);
+  });
+
+  testWidgets('shrinkToFit text scales live while editing without changing '
+      'stored sizes', (t) async {
+    final s = placeholderSession(core.PlaceholderType.title, emptyTitle());
+    await pumpCanvas(t, s);
+    await doubleClick(t, const Offset(500, 250));
+    await setValue(t, 'word ' * 80);
+    final spanStyle = editorState(t).buildTextSpan();
+    double sizeOf(InlineSpan span) {
+      var found = 0.0;
+      span.visitChildren((c) {
+        if (c is TextSpan && c.style?.fontSize != null) {
+          found = c.style!.fontSize!;
+          return false;
+        }
+        return true;
+      });
+      return found;
+    }
+
+    expect(sizeOf(spanStyle), lessThan(64));
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    final run = textOf(s, 'ph').paragraphs.single.runs.single;
+    expect(run.properties.fontSize, 64);
+  });
 }

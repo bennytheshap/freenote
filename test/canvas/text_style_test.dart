@@ -1,4 +1,6 @@
-import 'package:flutter/painting.dart';
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freenote/canvas/text_style.dart';
 import 'package:freenote_core/freenote_core.dart' as core;
@@ -92,5 +94,85 @@ void main() {
   test('alignOf maps all alignments', () {
     expect(alignOf(core.ParagraphAlignment.justified), TextAlign.justify);
     expect(alignOf(core.ParagraphAlignment.center), TextAlign.center);
+  });
+
+  group('computeShrinkScale', () {
+    core.Text sized(String s, double size) => core.Text([
+      core.Paragraph(core.ParagraphProperties(), [
+        core.TextRun(s, core.CharacterProperties(fontSize: size)),
+      ]),
+    ]);
+
+    Future<double> blockHeight(
+      WidgetTester t,
+      core.Text text,
+      double width,
+      double scale,
+    ) async {
+      await t.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: TextBlock(text: text, fontScale: scale),
+            ),
+          ),
+        ),
+      );
+      return t.getSize(find.byType(TextBlock)).height;
+    }
+
+    test('text that fits is not shrunk', () {
+      expect(computeShrinkScale(sized('Hi', 24), const Size(400, 200)), 1.0);
+    });
+
+    testWidgets('overflowing text shrinks until it fits', (t) async {
+      final text = sized('word ' * 12, 48);
+      const box = Size(400, 100);
+      final s = computeShrinkScale(text, box);
+      expect(s, lessThan(1.0));
+      expect(s, greaterThan(0.25));
+      // Painted at that scale it fits; noticeably larger it does not.
+      expect(
+        await blockHeight(t, text, box.width, s),
+        lessThanOrEqualTo(box.height),
+      );
+      expect(
+        await blockHeight(t, text, box.width, math.min(1.0, s * 1.05)),
+        greaterThan(box.height),
+      );
+    });
+
+    test('a tiny box clamps at minScale', () {
+      final t = sized('word ' * 400, 120);
+      expect(computeShrinkScale(t, const Size(40, 10)), 0.25);
+      expect(computeShrinkScale(t, const Size(40, 10), minScale: 0.5), 0.5);
+    });
+
+    test('zero, negative and non-finite boxes return 1.0', () {
+      final t = sized('word ' * 100, 48);
+      for (final box in [
+        const Size(400, 0),
+        const Size(0, 100),
+        const Size(-5, 100),
+        const Size(400, -1),
+        const Size(double.infinity, 100),
+        const Size(400, double.nan),
+      ]) {
+        expect(computeShrinkScale(t, box), 1.0, reason: '$box');
+      }
+    });
+
+    test('shrinking is monotonic in the amount of text', () {
+      const box = Size(400, 100);
+      var last = 1.0;
+      for (final n in [10, 30, 60, 120, 240]) {
+        final s = computeShrinkScale(sized('word ' * n, 48), box);
+        expect(s, lessThanOrEqualTo(last + 1e-9));
+        last = s;
+      }
+    });
   });
 }

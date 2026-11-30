@@ -27,12 +27,24 @@ import 'rich_buffer.dart';
 /// It is cleared when the caret moves or the selection changes, and kept
 /// through an IME composition that starts at it.
 class RichTextController extends TextEditingController {
-  RichTextController(core.Text text) : _buffer = RichBuffer.fromText(text) {
+  /// With [initialTypingStyle] and no text, the first text typed gets that
+  /// style (an empty placeholder's paragraph style), until the caret moves.
+  RichTextController(
+    core.Text text, {
+    core.CharacterProperties? initialTypingStyle,
+  }) : _buffer = RichBuffer.fromText(text) {
     super.value = TextEditingValue(
       text: _buffer.plain,
       selection: TextSelection.collapsed(offset: _buffer.plain.length),
     );
+    if (initialTypingStyle != null && _buffer.plain.isEmpty) {
+      _setPending(initialTypingStyle, 0);
+    }
   }
+
+  /// Multiplies every painted font size (shrink-to-fit while editing); the
+  /// stored properties are never changed. Set before the editor builds.
+  double fontScale = 1.0;
 
   RichBuffer _buffer;
   core.CharacterProperties? _pending;
@@ -71,7 +83,12 @@ class RichTextController extends TextEditingController {
       _applyDiff(old, newValue);
     } else if (newValue.selection != old.selection &&
         !newValue.composing.isValid) {
-      _clearPending();
+      // Only a caret that moved ends the pending style; the same caret
+      // re-announced (focus, affinity) does not.
+      final sel = newValue.selection;
+      if (!(sel.isValid && sel.isCollapsed && sel.baseOffset == _pendingAt)) {
+        _clearPending();
+      }
     }
     super.value = newValue;
   }
@@ -256,7 +273,10 @@ class RichTextController extends TextEditingController {
       if (i > 0) segments.add(('\n', segments.lastOrNull?.$2 ?? ps));
       for (final r in p.runs) {
         if (r.text.isEmpty) continue;
-        segments.add((r.text, ps.merge(runStyle(r.properties))));
+        segments.add((
+          r.text,
+          ps.merge(runStyle(r.properties, scale: fontScale)),
+        ));
       }
     }
     final composing = value.composing;

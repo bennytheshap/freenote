@@ -414,6 +414,10 @@ final class CanvasController extends ChangeNotifier {
     }
     final o = l.object.object;
     if (o is! core.Textbox && o is! core.ShapeObject) return false;
+    // A slide number is numbered automatically: never edited in place.
+    if (l.object.placeholderType == core.PlaceholderType.slideNumber) {
+      return false;
+    }
     return !o.locked && !l.ancestors.any((a) => a.object.locked);
   }
 
